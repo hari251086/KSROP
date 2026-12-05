@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orbits in KS Space</title>
+<meta name="description" content="A plain-language guide to KS space, the map of an orbit that KSROP calculates on, with a live picture.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Companion to KS_SPACE_EXPLAINED.md. Colours: first three slots of the
+   shared dataviz reference palette (blue orbit, orange satellite and ticks,
+   aqua Earth) and its text inks, light and dark steps. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#191919);--ink:light-dark(#191919,#efefef);--mute:light-dark(#666666,#9c9c9c);--blue:light-dark(#257de0,#338ced);--sat:light-dark(#f47230,#e76624);--earth:light-dark(#00b894,#00a888);--panel:light-dark(#f6f7f9,#222222);--line:light-dark(#e3e3e3,#333333)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+header{padding-block:clamp(24px,4vw,48px) 12px}
+h1{font:500 clamp(34px,5vw,50px)/1.05 Spectral,Georgia,serif;letter-spacing:-.02em;margin:0 0 12px}
+.lead{font-size:clamp(17px,1.6vw,19px);max-width:62ch;margin:0}
+.panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:20px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 14px 12px;display:flex;flex-direction:column}
+.panel h2{font:500 22px/1.2 Spectral,Georgia,serif;margin:0}
+.sub{color:var(--mute);font-size:14px;margin:2px 0 0}
+.fig{position:relative;min-height:300px;flex:1}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.read{font-size:14px;color:var(--mute);margin:4px 0 0}
+.read b{color:var(--ink);font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.controls{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin-top:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button,.play{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border:0;background:var(--bg);color:var(--ink);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--blue);color:#ffffff}
+.seg button:focus-visible,.play:focus-visible,input:focus-visible{outline:3px solid var(--sat);outline-offset:2px}
+.play{border:1px solid var(--line);border-radius:8px}
+.ctl{display:flex;align-items:center;gap:10px;font-size:15px}
+.ctl input{width:min(220px,48vw);accent-color:var(--blue);height:44px}
+.ctl output{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.hint{color:var(--mute);font-size:14px;margin:10px 0 0}
+.orb{fill:none;stroke:var(--blue);stroke-width:2}
+.tick{fill:var(--sat);opacity:.45}
+.earth{fill:var(--earth)}
+.sat{fill:var(--sat);stroke:var(--panel);stroke-width:2}
+.lbl{fill:var(--mute);font:13px Inter,sans-serif;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+main{padding-block:clamp(28px,4vw,56px)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 48px}
+section h2{font:500 26px/1.2 Spectral,Georgia,serif;margin:22px 0 8px}
+section p,section li{max-width:68ch}
+ol,ul{padding-left:1.3em;margin:0}
+li{margin-bottom:8px}
+footer{border-top:1px solid var(--line);padding-block:18px 28px;color:var(--mute);font-size:14px}
+@media(max-width:700px){.panels,.cols{grid-template-columns:minmax(0,1fr)}.fig{min-height:240px}}
+</style>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+  <h1>Orbits in KS space</h1>
+  <p class="lead">KS space is a second way of drawing a satellite's orbit. On it, the oval path with the Earth off to one side becomes a regular swing with the Earth in the middle, which a computer can follow far more accurately. KSROP does its calculations on this map.</p>
+</div></header>
+
+<div class="band"><div class="wrap">
+  <div class="panels">
+    <div class="panel">
+      <h2>Ordinary map</h2>
+      <p class="sub">The orbit as we normally draw it: Earth near one end</p>
+      <div class="fig"><svg id="real" role="img" aria-label="An oval orbit with the Earth near one end and a satellite moving around it"></svg></div>
+      <p class="read">Fastest pace ÷ slowest pace: <b id="rReal">5.7×</b></p>
+    </div>
+    <div class="panel">
+      <h2>KS map</h2>
+      <p class="sub">Earth in the middle; one real trip round is half of this loop</p>
+      <div class="fig"><svg id="ks" role="img" aria-label="The same orbit on the KS map: an oval with the Earth in the middle, the satellite swinging around it"></svg></div>
+      <p class="read">Fastest pace ÷ slowest pace: <b id="rKs">2.4×</b></p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Clock">
+      <button id="cOrd" aria-pressed="true">Ordinary seconds</button>
+      <button id="cKs" aria-pressed="false">KS clock</button>
+    </div>
+    <label class="ctl" for="stretch">How stretched
+      <input id="stretch" type="range" min="0" max="90" step="1" value="70">
+      <output id="sOut" for="stretch">0.70</output>
+    </label>
+    <button class="play" id="play">Pause</button>
+  </div>
+  <p class="hint">The faint dots mark equal ticks of the chosen clock. Switch to the KS clock and watch the dots on the ordinary map spread out evenly. Stretch 0 is a circle; 0.9 is a very elongated orbit.</p>
+</div></div>
+
+<main class="band"><div class="wrap cols">
+  <section>
+    <h2>Why ordinary maps make this hard</h2>
+    <p>A satellite goes round the Earth on an oval path. The shape is simple; the motion is not. It speeds up as it swings in close to the Earth and slows down far away: on a very stretched orbit it moves about twenty times faster at its closest point than at its farthest.</p>
+    <p>The usual formulas also contain a step that is like dividing by the satellite's distance from the Earth's centre. When that distance is small, the result is very large, and small rounding errors grow with it. The hardest cases are very stretched orbits and old satellites spiralling down to burn up in the atmosphere.</p>
+    <h2>The KS idea: a new clock and a new map</h2>
+    <ol>
+      <li><strong>A new clock.</strong> Ordinary seconds are swapped for a clock that ticks slowly when the satellite is close to the Earth and quickly when it is far away. Measured with this clock, the satellite goes round at a much steadier pace: on the 0.7 orbit above, the pace change drops from almost six times to 1.4 times.</li>
+      <li><strong>A new map.</strong> The satellite's position is written with four numbers instead of the usual three, chosen so that the oval turns into a smooth, regular swing with the Earth in the middle: the same motion as a weight bouncing on a spring.</li>
+    </ol>
+    <p>That new map is KS space, named after Paul Kustaanheimo and Eduard Stiefel, who published it in 1965.</p>
+  </section>
+  <section>
+    <h2>A comparison from everyday maps</h2>
+    <p>Some world maps are drawn so that a ship steering a fixed compass course moves along a straight line on the paper, even though its real path over the globe is curved. KS does something similar for orbits: on its map, every orbit becomes the simplest kind of motion there is, a regular swing.</p>
+    <h2>Why four numbers?</h2>
+    <p>An ordinary position needs three numbers: left and right, forward and back, up and down. The KS trick only works with one extra number, which is like a spare dial: turning it changes the description, but not where the satellite actually is. In the flat pictures above, two opposite points on the KS loop are one and the same real position.</p>
+    <h2>Why it helps</h2>
+    <ul>
+      <li>A regular swing is easy to follow accurately, so errors grow slowly.</li>
+      <li>The "dividing by a tiny distance" problem disappears.</li>
+      <li>It works just as well for round orbits as for very stretched ones.</li>
+      <li>Real-world effects, such as the Earth's uneven gravity, the pull of the Sun and Moon, air drag and the push of sunlight, show up as small nudges to a simple swing.</li>
+    </ul>
+    <h2>The catch</h2>
+    <p>Answers have to be translated back into real positions and real time, and the two clocks must never be mixed up. Comparing two satellites at the same KS tick, instead of at the same real moment, is an easy and costly mistake.</p>
+  </section>
+</div></main>
+
+<footer class="band"><div class="wrap">The pictures are drawn flat, with two numbers instead of four. Tullio Levi-Civita found that flat version in 1920; Kustaanheimo and Stiefel extended it to real, three-dimensional orbits in 1965. Part of KSROP: see KS_SPACE_EXPLAINED.md in the same folder.</div></footer>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const LAP = 6000, TICKS = 24;
+let e = 0.7, clock = 'ord', laps = 0.35, playing = true, last = null;
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) playing = false;
+
+const phys = p => [e + Math.cos(2 * p), Math.sqrt(1 - e * e) * Math.sin(2 * p)];
+const ksp = p => [Math.sqrt(1 + e) * Math.cos(p), Math.sqrt(1 - e) * Math.sin(p)];
+// real time over one trip round: t ~ phi + (e/2) sin 2phi, phi in [0, pi]
+function solve(f) {
+  const target = Math.PI * f;
+  let p = target;
+  for (let i = 0; i < 40; i++) {
+    p -= (p + 0.5 * e * Math.sin(2 * p) - target) / (1 + e * Math.cos(2 * p));
+    p = Math.min(Math.PI, Math.max(0, p));
+  }
+  return p;
+}
+const phiAt = L => { const n = Math.floor(L), f = L - n; return Math.PI * n + (clock === 'ks' ? Math.PI * f : solve(f)); };
+
+function ratios() {
+  let rMax = 0, rMin = 1e9, kMax = 0, kMin = 1e9;
+  for (let i = 0; i <= 720; i++) {
+    const p = Math.PI * i / 720, c2 = Math.cos(2 * p);
+    const dt = clock === 'ks' ? 1 : 1 + e * c2;
+    const vr = 2 * Math.sqrt(Math.max(0, 1 - e * e * c2 * c2)) / dt;
+    const vk = Math.sqrt((1 + e) * Math.sin(p) ** 2 + (1 - e) * Math.cos(p) ** 2) / dt;
+    rMax = Math.max(rMax, vr); rMin = Math.min(rMin, vr);
+    kMax = Math.max(kMax, vk); kMin = Math.min(kMin, vk);
+  }
+  const fmt = x => (x < 10 ? x.toFixed(1) : Math.round(x)) + '×';
+  $('rReal').textContent = fmt(rMax / rMin);
+  $('rKs').textContent = fmt(kMax / kMin);
+}
+
+const panels = { real: { svg: $('real'), map: null, sat: null }, ks: { svg: $('ks'), map: null, sat: null } };
+
+function draw(kind) {
+  const P = panels[kind], s = P.svg, W = s.clientWidth, H = s.clientHeight, m = 26;
+  if (!W || !H) return;
+  let map, pts = [], dots = '', earth;
+  if (kind === 'real') {
+    const k = Math.min((W - 2 * m) / 2, (H - 2 * m - 14) / 2);
+    map = p => { const [x, y] = phys(p); return [W / 2 + (x - e) * k, H / 2 - 7 - y * k]; };
+    earth = [W / 2 - e * k, H / 2 - 7];
+    for (let i = 0; i <= 240; i++) pts.push(map(Math.PI * i / 240));
+    for (let i = 0; i < TICKS; i++) { const [x, y] = map(phiAt(i / TICKS)); dots += `<circle class="tick" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"/>`; }
+  } else {
+    const k = Math.min((W - 2 * m) / (2 * Math.sqrt(1.9)), (H - 2 * m - 14) / 2);
+    map = p => { const [u, v] = ksp(p); return [W / 2 + u * k, H / 2 - 7 - v * k]; };
+    earth = [W / 2, H / 2 - 7];
+    for (let i = 0; i <= 240; i++) pts.push(map(2 * Math.PI * i / 240));
+    for (let i = 0; i < 2 * TICKS; i++) { const [x, y] = map(phiAt(i / TICKS)); dots += `<circle class="tick" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"/>`; }
+  }
+  const d = 'M' + pts.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L') + 'Z';
+  s.innerHTML = `<path class="orb" d="${d}"/>${dots}<circle class="earth" cx="${earth[0]}" cy="${earth[1]}" r="9"/><text class="lbl" x="${earth[0]}" y="${earth[1] + 26}" text-anchor="middle">Earth</text><circle class="sat" r="7"/>`;
+  P.map = map;
+  P.sat = s.querySelector('.sat');
+  place();
+}
+
+function place() {
+  const p = phiAt(laps);
+  for (const kind of ['real', 'ks']) {
+    const P = panels[kind];
+    if (!P.map || !P.sat) continue;
+    const [x, y] = P.map(p);
+    P.sat.setAttribute('cx', x.toFixed(1));
+    P.sat.setAttribute('cy', y.toFixed(1));
+  }
+}
+
+function redraw() { draw('real'); draw('ks'); ratios(); }
+
+function frame(ts) {
+  if (playing) {
+    if (last !== null) laps = (laps + (ts - last) / LAP) % 2;
+    last = ts;
+    place();
+  } else last = null;
+  requestAnimationFrame(frame);
+}
+
+function setClock(c) {
+  clock = c;
+  $('cOrd').setAttribute('aria-pressed', c === 'ord');
+  $('cKs').setAttribute('aria-pressed', c === 'ks');
+  redraw();
+}
+$('cOrd').addEventListener('click', () => setClock('ord'));
+$('cKs').addEventListener('click', () => setClock('ks'));
+$('stretch').addEventListener('input', ev => {
+  e = Number(ev.target.value) / 100;
+  $('sOut').textContent = e.toFixed(2);
+  redraw();
+});
+$('play').textContent = playing ? 'Pause' : 'Play';
+$('play').addEventListener('click', () => {
+  playing = !playing;
+  $('play').textContent = playing ? 'Pause' : 'Play';
+});
+
+const ro = new ResizeObserver(redraw);
+ro.observe($('real'));
+ro.observe($('ks'));
+redraw();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
