@@ -105,9 +105,11 @@ results are checked against independent orbit software, including NASA's GMAT.
 
 ## Try it yourself
 
-[`ks-space.html`](ks-space.html) is an interactive version of the first
-picture. Download it, open it in a web browser, then stretch the orbit with
-the slider and switch between the two clocks.
+[**Open the interactive version**](https://hari251086.github.io/KSROP/ks-space.html)
+of the first picture in your web browser, then stretch the orbit with the
+slider and switch between the two clocks. The page is
+[`ks-space.html`](ks-space.html) in this folder; it also works offline if you
+download it and open it directly.
 
 ## History and further reading
 
