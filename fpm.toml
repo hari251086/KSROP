@@ -1,5 +1,5 @@
 name = "ksrop"
-version = "2.12.2"
+version = "2.13.0"
 license = "license"
 author = "Harishkumar Sellamuthu"
 description = "KS-regularized orbit propagator, TLE/SGP4-SDP4, gravity + drag + third-body force model"
@@ -51,6 +51,11 @@ main = "test_tle.F"
 name = "test_tle2sv"
 source-dir = "test"
 main = "test_tle2sv.F"
+
+[[test]]
+name = "test_tle2sv_ref"
+source-dir = "test"
+main = "test_tle2sv_ref.F"
 
 [[test]]
 name = "test_tle2opm"

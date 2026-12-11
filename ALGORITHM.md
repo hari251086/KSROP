@@ -306,12 +306,13 @@ relevant one level up, in `OREM`'s RSM step, which runs 9 independent
 aren't (run sequentially).
 
 ## 8. Validation & Accuracy
-677 total checks across 10 Fortran test programs and 3 Python integration
+689 total checks across 11 Fortran test programs and 3 Python integration
 scripts, run via `test_all.sh`
 (lint + all suites): `test_subrouts.F` (82, coordinate transforms/utility
 subroutines, incl. `gmst_deg`/`geo_coeff_tess22`/`tess22_force`),
 `test_tle.F` (147, TLE parsing), `test_tle2sv.F` (156,
-SGP4/SDP4 + frame conversions), `test_tle2opm.F` (21, TLE-to-OPM pipeline),
+SGP4/SDP4 + frame conversions), `test_tle2sv_ref.F` (12, epoch states vs reference SGP4
+vectors, #34), `test_tle2opm.F` (21, TLE-to-OPM pipeline),
 `test_bugs.F` (17, regression tests for specific historical bugs),
 `test_sw.F` (17, epoch-resolved space weather — loader/interpolation
 correctness including a hand-verified exospheric-temperature value),
