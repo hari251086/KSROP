@@ -931,8 +931,10 @@ c     DS3: SDP4 init GPS
      &                   omgdot, xnodot, xmdot,
      &                   dsstate, iresfl, ierr)
       call assert_i('DS3 GPS init ierr=0', ierr, 0, npass, nfail)
-      call assert_i('DS3 GPS iresfl=2 (half-day)',
-     &              iresfl, 2, npass, nfail)
+c     Vallado dsinit: half-day resonance needs e >= 0.5, so a
+c     near-circular GPS orbit is NOT resonant (irez = 0; KSROP #34)
+      call assert_i('DS3 GPS iresfl=0 (e<0.5, not resonant)',
+     &              iresfl, 0, npass, nfail)
 
 c     DS4: SDP4 init non-resonant (n=1.5, period ~960 min)
       call tle_sdp4_init(1.5d0, 0.3d0, 28.d0,

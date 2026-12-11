@@ -74,6 +74,7 @@ KSROP/
 │   ├── test_subrouts.F                   Unit tests (82 checks)
 │   ├── test_tle.F                        TLE reader tests (147 checks)
 │   ├── test_tle2sv.F                     SGP4/SDP4/frame tests (156 checks)
+│   ├── test_tle2sv_ref.F                 tle2sv vs reference SGP4 vectors (12 checks)
 │   ├── test_tle2opm.F                    TLE-to-OPM pipeline tests (21 checks)
 │   ├── test_bugs.F                       Bug regression tests (17 checks)
 │   ├── test_sw.F                         Space weather tests (17 checks)
@@ -240,6 +241,7 @@ ifx test\test_subrouts.F src\Subrouts.F src\Legendre.F /exe:test_subrouts.exe
 ifx test\test_bugs.F src\Subrouts.F src\Legendre.F /exe:test_bugs.exe
 ifx test\test_tle.F src\Subrouts.F src\TLEread.F src\Legendre.F /exe:test_tle.exe
 ifx test\test_tle2sv.F src\Subrouts.F src\TLEread.F src\Legendre.F /exe:test_tle2sv.exe
+ifx test\test_tle2sv_ref.F src\Subrouts.F src\TLEread.F src\Legendre.F /exe:test_tle2sv_ref.exe
 ifx test\test_tle2opm.F src\Subrouts.F src\TLEread.F src\Legendre.F /exe:test_tle2opm.exe
 ```
 
@@ -266,6 +268,7 @@ gfortran test/test_subrouts.F src/Subrouts.F src/Legendre.F -o test_subrouts.exe
 gfortran test/test_bugs.F src/Subrouts.F src/Legendre.F -o test_bugs.exe
 gfortran test/test_tle.F src/Subrouts.F src/TLEread.F src/Legendre.F -o test_tle.exe
 gfortran test/test_tle2sv.F src/Subrouts.F src/TLEread.F src/Legendre.F -o test_tle2sv.exe
+gfortran test/test_tle2sv_ref.F src/Subrouts.F src/TLEread.F src/Legendre.F -o test_tle2sv_ref.exe
 gfortran test/test_tle2opm.F src/Subrouts.F src/TLEread.F src/Legendre.F -o test_tle2opm.exe
 ```
 
@@ -296,6 +299,7 @@ Reads `input/tle2opm.cfg`, selects closest TLE entry by NORAD/epoch, converts vi
 ./test_bugs.exe                              # 17 regression tests
 ./test_tle.exe                               # 147 TLE reader tests
 ./test_tle2sv.exe                            # 156 SGP4/SDP4/frame tests
+./test_tle2sv_ref.exe                        # 12 reference-SGP4 epoch-state tests
 ./test_tle2opm.exe                           # 21 pipeline tests
 ./test_sw.exe                                # 17 space weather tests
 ./test_cunningham.exe                        # 26 general tesseral harmonics tests
@@ -550,9 +554,9 @@ Step size is scaled by Γ = ω/ω_Kep to maintain accuracy across eccentricities
 | `tle2sv(iyr4,eday,...,r_j2k,v_j2k,ierr)` | Complete TLE → J2000 state vector (dispatches SGP4/SDP4) |
 | `tle_epoch2jd(iyr4,eday,djd)` | TLE epoch → Julian date |
 | `tle_sgp4_init(...)` | SGP4 initialisation — near-Earth (period < 225 min) |
-| `tle_sgp4_prop(tsince,...,r_teme,v_teme,ierr)` | SGP4 near-Earth propagation |
+| `tle_sgp4_prop(tsince,...,r_teme,v_teme,ierr)` | SGP4 near-Earth propagation (matches reference SGP4 at `tsince = 0`; simplified at `tsince ≠ 0`, #34) |
 | `tle_sdp4_init(...,dsstate,iresfl,ierr)` | SDP4 initialisation — deep-space (period >= 225 min) |
-| `tle_sdp4_prop(tsince,...,dsstate,iresfl,r_teme,v_teme,ierr)` | SDP4 deep-space propagation |
+| `tle_sdp4_prop(tsince,...,dsstate,iresfl,r_teme,v_teme,ierr)` | SDP4 deep-space propagation (matches reference SDP4 at `tsince = 0`; secular/resonance terms simplified at `tsince ≠ 0`, #34) |
 | `tle_teme2j2k(r_teme,v_teme,djd,r_j2k,v_j2k)` | TEME → J2000 frame rotation |
 
 ### Integrator
@@ -667,3 +671,4 @@ EGM2008 streaming read: O(n²) lines for degree n (J2 = 3 lines, not 2.4M).
 | 2026-10-12 | **Gravity-coefficient loaders no longer fail silently; degree-100 EGM2008 extract bundled; one ATM table reader** (found by OREM's 2026-10-12 code review). `geo_coeff_body` opened its file without `status='old'`, so a missing file was created empty, and it never checked how far it read: a missing or short file left every zonal coefficient at zero, switching the geopotential (J2 included) off with no message. OREM ran that way since its first commit, because its committed `input/EGM2008_to2190_TideFree` was a 0-byte placeholder for the 242 MB file git cannot hold; KSROP's own CI had no coefficient file either. Now `geo_coeff_body` stops with an error if the file is missing or ends before degree n; `geo_coeff_tess22` and `geo_coeff_tess_general` stop if the file is missing, and `geo_coeff_tess_general` reports a file that ends below `nmax`. `geo_coeff_tess_general` also stops reading at the first row past `nmax` instead of streaming the whole 2.4-million-row file on every call (files are ordered by degree; checked for EGM2008, GRAIL and JGMRO120F). New tracked `input/EGM2008_to100_TideFree` (the 5,148 rows of degree <= 100, 0.5 MB); CI and the release workflow copy it to the full name when that is absent. New `atm_alt_grid`/`atm_load` (`src/swx.F`): the ATM table's altitude grid (not stored in the files) is defined once instead of being rebuilt by hand in `driver_KS`, `atm2d_load` and OREM; `driver_KS` reads `ATM.DAT` through `atm_load` (it used to open it on unit 6). `sw_load` no longer writes past a 40-character CSV field. New checks GC3b/GC3c (degree-100 file, J2) and AT1-AT3 (ATM reader). All suites pass; `test_driver.py` 10/10, `test_initial_conditions.py` 110/110, `test_xjr_validation.py` 34/34. Tagged `v2.12.0`; `v2.12.1` adds `src/swx.F` to the Makefile's `test_subrouts` link line (the Makefile/CI build failed on the new `atm_load` check; fpm builds were unaffected). |
 | 2026-11-22 | **TLE reader decodes `T` catalog numbers** (#33). `tle_parse1` (`src/TLEread.F`) no longer excludes a `T` lead letter from Alpha-5 decoding: `T0298` is now 270298, not -1. v2.11.2 had excluded `T` on the premise that Space-Track's analyst-object `T####` IDs are not Alpha-5 numbers. Real data contradicts that: Space-Track's `gp_history` for NORAD_CAT_ID 270298 returns exactly the `T0298` lines, so OREM could never match these objects (5 failures in OREM-Watchlist's first cloud run). Checks T34 (`T0003` -> 270003), T96 (last entry of `input/example_multi.tle.txt`, `T0449` -> 270449) and T108 (all 234 `T####` entries decode into 270000-279999, none left at -1) updated. TLE suite 149/149; all 10 fpm suites (530 checks) pass with ifx and gfortran. Tagged `v2.12.2`. |
 | 2026-12-05 | **Plain-language guide to KS space.** New `docs/KS_SPACE_EXPLAINED.md`: what KS space is and why KSROP calculates on it, for readers with no maths background. It includes two figures that follow the reader's light or dark theme, and a table of how uneven a satellite's pace is in ordinary seconds versus the KS clock (stretch 0.7: 5.7× vs 1.4×). `docs/ks-space.html` is an interactive version, and `docs/figures/make_ks_figures.py` redraws the figures and prints the table. GitHub Pages now serves `docs/` from `main`, so the interactive page is live at <https://hari251086.github.io/KSROP/ks-space.html>. Documentation only; no code or version change. |
+| 2026-12-11 | **`tle2sv` epoch state now matches reference SGP4/SDP4** (#34). Found while checking OREM's zone-start states for the manuscript revision: against python-sgp4 2.27 (Vallado et al. 2006) at `tsince = 0`, v2.12.2 was off by a median 1.7 m/s and 3.3 km in a near Earth, and 21 km in a (up to thousands of km) in deep space. Fixes in `src/TLEread.F`: the short-period J2 velocity terms (STR#3 `RDOTK`/`RFDOTK`), `CK2/PL**2` in `rk`, the J3 `xlcof` mean-longitude term, Vallado's `ao = (xke/n0'')**(2/3)`, a line-for-line port of Vallado's `dscom` (the old one fixed the lunar node, ignored the satellite node and zeroed half the periodic coefficients), the Lyddane branch in the lunar-solar periodics, the negative-inclination flip, Vallado's resonance windows (half-day needs e >= 0.5, so GPS is not resonant) and a resonance mean-motion change that is zero at epoch. All 57 test epochs (SGP4-VER plus a GTO-class object) now agree to 0.4 m and 0.1 mm/s. New `test/test_tle2sv_ref.F` (12 SGP4-VER reference vectors); `test_tle2sv` DS3 now expects GPS `iresfl = 0`. `tsince ≠ 0` propagation stays simplified (documented in the routine headers; no caller uses it). All 11 fpm suites (542 checks) pass with ifx; the TLE suites also with gfortran. Tagged `v2.13.0`. |

@@ -32,6 +32,9 @@ TEST_TLE_BIN  = test_tle
 TEST_TLE2SV_SRC = test/test_tle2sv.F src/Subrouts.F src/TLEread.F src/Legendre.F
 TEST_TLE2SV_BIN = test_tle2sv
 
+TEST_TLE2SV_REF_SRC = test/test_tle2sv_ref.F src/Subrouts.F src/TLEread.F src/Legendre.F
+TEST_TLE2SV_REF_BIN = test_tle2sv_ref
+
 TEST_TLE2OPM_SRC = test/test_tle2opm.F src/Subrouts.F src/TLEread.F src/Legendre.F
 TEST_TLE2OPM_BIN = test_tle2opm
 
@@ -55,7 +58,8 @@ TEST_DRAG_SRC = test/test_drag.F src/DragOblateCorotating.F \
 TEST_DRAG_BIN = test_drag
 
 ALL_TEST_BINS = $(TEST_BIN) $(TEST_BUGS_BIN) $(TEST_TLE_BIN) \
-                $(TEST_TLE2SV_BIN) $(TEST_TLE2OPM_BIN) $(TEST_SW_BIN) \
+                $(TEST_TLE2SV_BIN) $(TEST_TLE2SV_REF_BIN) \
+                $(TEST_TLE2OPM_BIN) $(TEST_SW_BIN) \
                 $(TEST_CUNNINGHAM_BIN) $(TEST_LEGENDRE_TESS_BIN) \
                 $(TEST_DVDT_TESS_BIN) $(TEST_DRAG_BIN)
 
@@ -84,6 +88,9 @@ $(TEST_TLE_BIN): $(TEST_TLE_SRC)
 
 $(TEST_TLE2SV_BIN): $(TEST_TLE2SV_SRC)
 	$(FC) $(FFLAGS) $(TEST_TLE2SV_SRC) -o $(TEST_TLE2SV_BIN)
+
+$(TEST_TLE2SV_REF_BIN): $(TEST_TLE2SV_REF_SRC)
+	$(FC) $(FFLAGS) $(TEST_TLE2SV_REF_SRC) -o $(TEST_TLE2SV_REF_BIN)
 
 $(TEST_TLE2OPM_BIN): $(TEST_TLE2OPM_SRC)
 	$(FC) $(FFLAGS) $(TEST_TLE2OPM_SRC) -o $(TEST_TLE2OPM_BIN)

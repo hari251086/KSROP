@@ -533,7 +533,10 @@ c     a is in units of Earth radii
      &      / (1.d0-ecc0*ecc0)**1.5d0
 
       n0dd = n0 / (1.d0 + del0)
-      a0dd = a0 / (1.d0 - del0)
+c     Vallado initl: ao = (xke/no'')**(2/3), consistent with sgp4()'s
+c     am = (xke/nm)**(2/3); STR#3's a0/(1-del0) differs at O(del**2)
+c     (~11 km at e = 0.995).  KSROP #34
+      a0dd = (ke / n0dd) ** (2.d0/3.d0)
 
 c     Orbital period check: near-Earth vs deep-space
       period_min = twopi / n0dd
@@ -632,6 +635,10 @@ c     ============================================================
 c
 c     SGP4 propagation at tsince minutes from epoch.
 c     For TLE-to-state-vector at epoch, call with tsince = 0.
+c     At tsince = 0 this reproduces Vallado SGP4 (python-sgp4 2.27,
+c     test/test_tle2sv_ref.F).  At tsince /= 0 it is SIMPLIFIED: no
+c     d2-d4 / t2cof-t5cof drag polynomial, no delomg/delm terms --
+c     not a full SGP4 propagator (KSROP #34).
 c
 c     Output
 c       r_teme(3) : position in TEME frame (km)
@@ -692,9 +699,16 @@ c     Long-period periodics
       if (pl .lt. 1.d-12) pl = 1.d-12
       aynl = -0.5d0 * (j3/j2) * sinio / pl
       ayn  = ecc_t * dsin(omega) + aynl
+c     J3 long-period term in the mean longitude (Vallado xlcof)
+      if (dabs(1.d0+cosio) .gt. 1.5d-12) then
+         xlcof = -0.25d0*(j3/j2)*sinio*(3.d0+5.d0*cosio)
+     &         / (1.d0+cosio)
+      else
+         xlcof = -0.25d0*(j3/j2)*sinio*(3.d0+5.d0*cosio) / 1.5d-12
+      end if
 
 c     Solve Kepler's equation for (E + omega)
-      xl = mp + omega + xnode
+      xl = mp + omega + xnode + xlcof*axn/pl
       u  = dmod(xl - xnode, twopi)
       if (u .lt. 0.d0) u = u + twopi
 
@@ -741,8 +755,9 @@ c     Short-period preliminary quantities
       theta2 = cosio * cosio
 
 c     Short-period J2 corrections
+c     STR#3: TEMP2 = CK2/PL**2 in the constant term (KSROP #34)
       rk = rl*(1.d0 - 1.5d0*(k2/(re_km**2))*dsqrt(1.d0-el2)/
-     &     (pl)*(3.d0*theta2-1.d0)) +
+     &     (pl*pl)*(3.d0*theta2-1.d0)) +
      &     0.5d0*(k2/(re_km**2))*(1.d0-theta2)/pl * cos2u
       uk = su - 0.25d0*(k2/(re_km**2))/(pl*pl)*
      &     (7.d0*theta2-1.d0) * sin2u
@@ -780,8 +795,14 @@ c     Position (km) and velocity (km/s)
       r_teme(2) = mrt * uy
       r_teme(3) = mrt * uz
 
-      rdotk  = rdotl * re_km / 60.d0
-      rfdotk = rvdotl * re_km / 60.d0
+c     Short-period J2 velocity corrections (STR#3 RDOTK, RFDOTK;
+c     Vallado mvt, rvdot).  xnl = current mean motion (rad/min).
+      xnl  = ke / (a_t*dsqrt(a_t))
+      tmp1 = (k2/(re_km**2)) / pl
+      rdotk  = (rdotl - xnl*tmp1*(1.d0-theta2)*sin2u)
+     &       * re_km / 60.d0
+      rfdotk = (rvdotl + xnl*tmp1*((1.d0-theta2)*cos2u
+     &       + 1.5d0*(3.d0*theta2-1.d0))) * re_km / 60.d0
 
       v_teme(1) = rdotk*ux + rfdotk*vx
       v_teme(2) = rdotk*uy + rfdotk*vy
@@ -974,10 +995,15 @@ c     ============================================================
       subroutine tle_ds_common(epoch_jd, ecc0, ainc, raan, aop,
      &                         n0dd, dsstate)
 c
-c     SDP4 deep-space common: compute solar/lunar geometry at epoch
-c     and the 24 periodic perturbation coefficients.
+c     SDP4 deep-space common: lunar/solar geometry at epoch and the
+c     long-period periodic coefficients used by tle_ds_lpper.
 c
-c     Based on Vallado's dscom() from sgp4unit.cpp
+c     Line-for-line port of Vallado's dscom() (Vallado, Crawford,
+c     Hujsak & Kelso 2006, AIAA 2006-6753; sgp4unit.cpp, and the
+c     python-sgp4 port propagation.py _dscom, MIT licence).  This
+c     replaces an approximate version that fixed the lunar node,
+c     ignored the satellite node and zeroed the se3/si3/sl3/sgh3/
+c     sh3 (and lunar) terms -- KSROP #34.
 c
 c     Input
 c       epoch_jd : Julian Date of TLE epoch
@@ -985,7 +1011,7 @@ c       ecc0     : eccentricity
 c       ainc     : inclination (rad)
 c       raan     : RAAN (rad)
 c       aop      : argument of perigee (rad)
-c       n0dd     : recovered mean motion (rad/min)
+c       n0dd     : recovered (un-Kozai) mean motion (rad/min)
 c
 c     Output
 c       dsstate(1:26) : zmol, zmos, solar coefficients (3-14),
@@ -994,140 +1020,169 @@ c     ============================================================
       implicit double precision (a-h, o-z)
       double precision dsstate(50)
       double precision n0dd
+      integer lsflg
 
-      double precision pi, twopi, d2r
-      double precision tut1, day
-      double precision zes, zel, zns, znl
-      double precision ses, sis, sls, sghs, shs
-      double precision c1ss, c1l
-      double precision a1s,a2s,a3s,a4s,a5s,a6s,a7s,a8s,a9s,a10s
-      double precision betasq, cc, ctem, stem, xnoi
+      twopi = 2.d0 * 3.14159265358979324d0
 
-      pi    = 3.14159265358979324d0
-      twopi = 2.d0 * pi
-      d2r   = pi / 180.d0
+      zes    = 0.01675d0
+      zel    = 0.05490d0
+      c1ss   = 2.9864797d-6
+      c1l    = 4.7968065d-7
+      zsinis = 0.39785416d0
+      zcosis = 0.91744867d0
+      zcosgs = 0.1945905d0
+      zsings = -0.98088458d0
 
-c     Solar/lunar perturbation constants from Spacetrack Report #3
-      zes = 0.01675d0
-      zel = 0.05490d0
-      zns = 1.19459d-5
-      znl = 1.5835218d-4
-      c1ss = 2.9864797d-6
-      c1l  = 4.7968065d-7
+      xnm    = n0dd
+      em     = ecc0
+      snodm  = dsin(raan)
+      cnodm  = dcos(raan)
+      sinomm = dsin(aop)
+      cosomm = dcos(aop)
+      sinim  = dsin(ainc)
+      cosim  = dcos(ainc)
+      emsq   = em*em
+      betasq = 1.d0 - emsq
+      rtemsq = dsqrt(betasq)
 
-c     Days from epoch (Jan 0.0, 1900) for the reference
-c     Convert JD to days from 1 Jan 2000 12h (J2000)
-      tut1 = (epoch_jd - 2451545.0d0) / 36525.d0
+c     day = epoch (days from 1950 Jan 0.0) + 18261.5; tc = 0
+      day    = (epoch_jd - 2433281.5d0) + 18261.5d0
+      xnodce = dmod(4.5236020d0 - 9.2422029d-4*day, twopi)
+      stem   = dsin(xnodce)
+      ctem   = dcos(xnodce)
+      zcosil = 0.91375164d0 - 0.03568096d0*ctem
+      zsinil = dsqrt(1.d0 - zcosil*zcosil)
+      zsinhl = 0.089683511d0*stem/zsinil
+      zcoshl = dsqrt(1.d0 - zsinhl*zsinhl)
+      gam    = 5.8351514d0 + 0.0019443680d0*day
+      zx     = 0.39785416d0*stem/zsinil
+      zy     = zcoshl*ctem + 0.91744867d0*zsinhl*stem
+      zx     = datan2(zx, zy)
+      zx     = gam + zx - xnodce
+      zcosgl = dcos(zx)
+      zsingl = dsin(zx)
 
-c     Solar mean elements
-c     Mean anomaly of the Sun
-      zmos = (6898.9785d0*tut1 + 6.2565837d0)
-      zmos = dmod(zmos, twopi)
+c     Solar terms (lsflg = 1), then lunar terms (lsflg = 2)
+      zcosg = zcosgs
+      zsing = zsings
+      zcosi = zcosis
+      zsini = zsinis
+      zcosh = cnodm
+      zsinh = snodm
+      cc    = c1ss
+      xnoi  = 1.d0/xnm
+
+      do lsflg = 1, 2
+         a1  =  zcosg*zcosh + zsing*zcosi*zsinh
+         a3  = -zsing*zcosh + zcosg*zcosi*zsinh
+         a7  = -zcosg*zsinh + zsing*zcosi*zcosh
+         a8  =  zsing*zsini
+         a9  =  zsing*zsinh + zcosg*zcosi*zcosh
+         a10 =  zcosg*zsini
+         a2  =  cosim*a7 + sinim*a8
+         a4  =  cosim*a9 + sinim*a10
+         a5  = -sinim*a7 + cosim*a8
+         a6  = -sinim*a9 + cosim*a10
+
+         x1 =  a1*cosomm + a2*sinomm
+         x2 =  a3*cosomm + a4*sinomm
+         x3 = -a1*sinomm + a2*cosomm
+         x4 = -a3*sinomm + a4*cosomm
+         x5 =  a5*sinomm
+         x6 =  a6*sinomm
+         x7 =  a5*cosomm
+         x8 =  a6*cosomm
+
+         z31 = 12.d0*x1*x1 - 3.d0*x3*x3
+         z32 = 24.d0*x1*x2 - 6.d0*x3*x4
+         z33 = 12.d0*x2*x2 - 3.d0*x4*x4
+         z1  = 3.d0*(a1*a1 + a2*a2) + z31*emsq
+         z2  = 6.d0*(a1*a3 + a2*a4) + z32*emsq
+         z3  = 3.d0*(a3*a3 + a4*a4) + z33*emsq
+         z11 = -6.d0*a1*a5 + emsq*(-24.d0*x1*x7 - 6.d0*x3*x5)
+         z12 = -6.d0*(a1*a6 + a3*a5) + emsq*
+     &         (-24.d0*(x2*x7 + x1*x8) - 6.d0*(x3*x6 + x4*x5))
+         z13 = -6.d0*a3*a6 + emsq*(-24.d0*x2*x8 - 6.d0*x4*x6)
+         z21 =  6.d0*a2*a5 + emsq*(24.d0*x1*x5 - 6.d0*x3*x7)
+         z22 =  6.d0*(a4*a5 + a2*a6) + emsq*
+     &         (24.d0*(x2*x5 + x1*x6) - 6.d0*(x4*x7 + x3*x8))
+         z23 =  6.d0*a4*a6 + emsq*(24.d0*x2*x6 - 6.d0*x4*x8)
+         z1  = z1 + z1 + betasq*z31
+         z2  = z2 + z2 + betasq*z32
+         z3  = z3 + z3 + betasq*z33
+         s3  = cc*xnoi
+         s2  = -0.5d0*s3/rtemsq
+         s4  = s3*rtemsq
+         s1  = -15.d0*em*s4
+         s5  = x1*x3 + x2*x4
+         s6  = x2*x3 + x1*x4
+         s7  = x2*x4 - x1*x3
+
+         if (lsflg .eq. 1) then
+            ss1  = s1
+            ss2  = s2
+            ss3  = s3
+            ss4  = s4
+            ss5  = s5
+            ss6  = s6
+            ss7  = s7
+            sz1  = z1
+            sz2  = z2
+            sz3  = z3
+            sz11 = z11
+            sz12 = z12
+            sz13 = z13
+            sz21 = z21
+            sz22 = z22
+            sz23 = z23
+            sz31 = z31
+            sz32 = z32
+            sz33 = z33
+            zcosg = zcosgl
+            zsing = zsingl
+            zcosi = zcosil
+            zsini = zsinil
+            zcosh = zcoshl*cnodm + zsinhl*snodm
+            zsinh = snodm*zcoshl - cnodm*zsinhl
+            cc    = c1l
+         end if
+      end do
+
+      zmol = dmod(4.7199672d0 + 0.22997150d0*day - gam, twopi)
+      if (zmol .lt. 0.d0) zmol = zmol + twopi
+      zmos = dmod(6.2565837d0 + 0.017201977d0*day, twopi)
       if (zmos .lt. 0.d0) zmos = zmos + twopi
 
-c     Mean anomaly of the Moon
-      zmol = (8399.709d0*tut1 + 5.8351514d0)
-      zmol = dmod(zmol, twopi)
-      if (zmol .lt. 0.d0) zmol = zmol + twopi
+c     Solar coefficients
+      se2  =   2.d0*ss1*ss6
+      se3  =   2.d0*ss1*ss7
+      si2  =   2.d0*ss2*sz12
+      si3  =   2.d0*ss2*(sz13 - sz11)
+      sl2  =  -2.d0*ss3*sz2
+      sl3  =  -2.d0*ss3*(sz3 - sz1)
+      sl4  =  -2.d0*ss3*(-21.d0 - 9.d0*emsq)*zes
+      sgh2 =   2.d0*ss4*sz32
+      sgh3 =   2.d0*ss4*(sz33 - sz31)
+      sgh4 = -18.d0*ss4*zes
+      sh2  =  -2.d0*ss2*sz22
+      sh3  =  -2.d0*ss2*(sz23 - sz21)
 
-      dsstate(1) = zmol
-      dsstate(2) = zmos
+c     Lunar coefficients
+      ee2  =   2.d0*s1*s6
+      ee3  =   2.d0*s1*s7
+      xi2  =   2.d0*s2*z12
+      xi3  =   2.d0*s2*(z13 - z11)
+      xl2  =  -2.d0*s3*z2
+      xl3  =  -2.d0*s3*(z3 - z1)
+      xl4  =  -2.d0*s3*(-21.d0 - 9.d0*emsq)*zel
+      xgh2 =   2.d0*s4*z32
+      xgh3 =   2.d0*s4*(z33 - z31)
+      xgh4 = -18.d0*s4*zel
+      xh2  =  -2.d0*s2*z22
+      xh3  =  -2.d0*s2*(z23 - z21)
 
-c     Compute intermediate trig quantities from orbital elements
-      siniq = dsin(ainc)
-      cosiq = dcos(ainc)
-      eqsq  = ecc0 * ecc0
-      betasq = 1.d0 - eqsq
-      rteqsq = dsqrt(betasq)
-
-c     Auxiliary quantities
-      xnoi = 1.d0 / n0dd
-      sinomo = dsin(aop)
-      cosomo = dcos(aop)
-
-c     ---- Solar terms ----
-c     Solar inclination/node: fixed at ~23.4 deg, node at 0
-c     From Vallado dscom: zincs = 0.39785416, zcosg = 0.91744867, etc.
-      sinim = 0.39785416d0
-      cosim = 0.91744867d0
-      sinomm = -0.98088458d0
-      cosomm = 0.19349076d0
-
-c     Compute Z-coefficients for solar perturbations
-      a1s = sinomm*cosim + cosomm*sinim
-      a3s = -cosomm*cosim + sinomm*sinim
-      a7s = -cosomm*sinim - sinomm*cosim
-      a8s = sinomm*(-sinim)
-      a9s = sinomm*cosim*cosiq
-      a10s = cosomm*cosiq
-      a2s = cosiq*a3s - siniq*cosomm
-      a4s = cosiq*a1s + siniq*sinomm
-      a5s = siniq*a3s + cosiq*cosomm
-      a6s = siniq*a1s - cosiq*sinomm
-
-      x1 = a1s*cosomo + a2s*sinomo
-      x2 = a3s*cosomo + a4s*sinomo
-      x3 = -a1s*sinomo + a2s*cosomo
-      x4 = -a3s*sinomo + a4s*cosomo
-      x5 = a5s*sinomo
-      x6 = a6s*sinomo
-      x7 = a5s*cosomo
-      x8 = a6s*cosomo
-
-      z31 = 12.d0*x1*x1 - 3.d0*x3*x3
-      z32 = 24.d0*x1*x2 - 6.d0*x3*x4
-      z33 = 12.d0*x2*x2 - 3.d0*x4*x4
-      z1  = 3.d0*(a1s*a1s + a2s*a2s) + z31*eqsq
-      z3  = 3.d0*(a3s*a3s + a4s*a4s) + z33*eqsq
-      z11 = -6.d0*a1s*a5s + eqsq*
-     &      (-24.d0*x1*x7 - 6.d0*x3*x5)
-      z13 = -6.d0*a3s*a6s + eqsq*
-     &      (-24.d0*x2*x8 - 6.d0*x4*x6)
-      z21 = 6.d0*a2s*a5s + eqsq*
-     &      (24.d0*x1*x5 - 6.d0*x3*x7)
-      z23 = 6.d0*a4s*a6s + eqsq*
-     &      (24.d0*x2*x6 - 6.d0*x4*x8)
-      z1  = z1 + z1 + betasq*z31
-      z3  = z3 + z3 + betasq*z33
-      z11 = z11 + z11 + betasq*(-24.d0*x1*x7 - 6.d0*x3*x5)
-      z13 = z13 + z13 + betasq*(-24.d0*x2*x8 - 6.d0*x4*x6)
-      z21 = z21 + z21 + betasq*(24.d0*x1*x5 - 6.d0*x3*x7)
-      z23 = z23 + z23 + betasq*(24.d0*x2*x6 - 6.d0*x4*x8)
-
-      ses = c1ss*zns*a5s*(6.d0*(siniq*a6s - cosiq*a5s)
-     &    + eqsq*(-24.d0*x2*x6+24.d0*x1*x5+6.d0*x4*x8-6.d0*x3*x7))
-      sis = c1ss*zns*(z11 + z13)
-      sls = -zns*c1ss*(z1 + z3 - 14.d0 - 6.d0*eqsq)
-      sghs = c1ss*zns*(z31 + z33 - 6.d0)
-      shs  = -zns*c1ss*(z21 + z23)
-      if (dabs(siniq) .lt. 1.d-12) shs = 0.d0
-
-c     Apply solar perturbation scale
-      se2  = 2.d0*c1ss*zns*ses/(n0dd*zes*zes)
-      si2  = 2.d0*c1ss*zns*sis/(n0dd*zes*zes)
-      sl2  = -2.d0*zns*sls/(n0dd*zes*zes)
-      sgh2 = -2.d0*zns*sghs/(n0dd*zes*zes)
-      sh2  = -2.d0*zns*shs/(n0dd*zes*zes)
-
-c     Recompute Z-coefficients using zes (solar eccentricity)
-c     Adjust per Vallado formulas
-      se2 = ses*xnoi*2.d0
-      si2 = sis*xnoi*2.d0
-      sl2 = sls*xnoi*2.d0
-      sgh2 = sghs*xnoi*2.d0
-      sh2  = shs*xnoi*2.d0
-
-c     Additional solar terms (se3, si3, sl3, sl4, sgh3, sgh4, sh3)
-      se3  = 0.d0
-      si3  = 0.d0
-      sl3  = 0.d0
-      sl4  = 0.d0
-      sgh3 = 0.d0
-      sgh4 = -18.d0*c1ss*zns*siniq*xnoi
-      sh3  = 0.d0
-
-c     Store solar coefficients: dsstate(3:14)
-c     se2, se3, si2, si3, sl2, sl3, sl4, sgh2, sgh3, sgh4, sh2, sh3
+      dsstate(1)  = zmol
+      dsstate(2)  = zmos
       dsstate(3)  = se2
       dsstate(4)  = se3
       dsstate(5)  = si2
@@ -1140,78 +1195,6 @@ c     se2, se3, si2, si3, sl2, sl3, sl4, sgh2, sgh3, sgh4, sh2, sh3
       dsstate(12) = sgh4
       dsstate(13) = sh2
       dsstate(14) = sh3
-
-c     ---- Lunar terms ----
-c     Lunar inclination/node from Vallado dscom
-      sinim  = 0.08726646d0
-      cosim  = 0.99619470d0
-      sinomm = -0.27255540d0
-      cosomm = 0.96215590d0
-
-c     Recompute Z-coefficients for lunar perturbations
-      a1s = sinomm*cosim + cosomm*sinim
-      a3s = -cosomm*cosim + sinomm*sinim
-      a7s = -cosomm*sinim - sinomm*cosim
-      a8s = sinomm*(-sinim)
-      a9s = sinomm*cosim*cosiq
-      a10s = cosomm*cosiq
-      a2s = cosiq*a3s - siniq*cosomm
-      a4s = cosiq*a1s + siniq*sinomm
-      a5s = siniq*a3s + cosiq*cosomm
-      a6s = siniq*a1s - cosiq*sinomm
-
-      x1 = a1s*cosomo + a2s*sinomo
-      x2 = a3s*cosomo + a4s*sinomo
-      x3 = -a1s*sinomo + a2s*cosomo
-      x4 = -a3s*sinomo + a4s*cosomo
-      x5 = a5s*sinomo
-      x6 = a6s*sinomo
-      x7 = a5s*cosomo
-      x8 = a6s*cosomo
-
-      z31 = 12.d0*x1*x1 - 3.d0*x3*x3
-      z32 = 24.d0*x1*x2 - 6.d0*x3*x4
-      z33 = 12.d0*x2*x2 - 3.d0*x4*x4
-      z1  = 3.d0*(a1s*a1s + a2s*a2s) + z31*eqsq
-      z3  = 3.d0*(a3s*a3s + a4s*a4s) + z33*eqsq
-      z11 = -6.d0*a1s*a5s + eqsq*
-     &      (-24.d0*x1*x7 - 6.d0*x3*x5)
-      z13 = -6.d0*a3s*a6s + eqsq*
-     &      (-24.d0*x2*x8 - 6.d0*x4*x6)
-      z21 = 6.d0*a2s*a5s + eqsq*
-     &      (24.d0*x1*x5 - 6.d0*x3*x7)
-      z23 = 6.d0*a4s*a6s + eqsq*
-     &      (24.d0*x2*x6 - 6.d0*x4*x8)
-      z1  = z1 + z1 + betasq*z31
-      z3  = z3 + z3 + betasq*z33
-      z11 = z11 + z11 + betasq*(-24.d0*x1*x7 - 6.d0*x3*x5)
-      z13 = z13 + z13 + betasq*(-24.d0*x2*x8 - 6.d0*x4*x6)
-      z21 = z21 + z21 + betasq*(24.d0*x1*x5 - 6.d0*x3*x7)
-      z23 = z23 + z23 + betasq*(24.d0*x2*x6 - 6.d0*x4*x8)
-
-      sel = c1l*znl*a5s*(6.d0*(siniq*a6s - cosiq*a5s)
-     &    + eqsq*(-24.d0*x2*x6+24.d0*x1*x5+6.d0*x4*x8-6.d0*x3*x7))
-      sil = c1l*znl*(z11 + z13)
-      sll = -znl*c1l*(z1 + z3 - 14.d0 - 6.d0*eqsq)
-      sghl = c1l*znl*(z31 + z33 - 6.d0)
-      shl  = -znl*c1l*(z21 + z23)
-      if (dabs(siniq) .lt. 1.d-12) shl = 0.d0
-
-c     Lunar coefficients
-      ee2  = sel*xnoi*2.d0
-      xi2  = sil*xnoi*2.d0
-      xl2  = sll*xnoi*2.d0
-      xgh2 = sghl*xnoi*2.d0
-      xh2  = shl*xnoi*2.d0
-      ee3  = 0.d0
-      xi3  = 0.d0
-      xl3  = 0.d0
-      xl4  = 0.d0
-      xgh3 = 0.d0
-      xgh4 = -18.d0*c1l*znl*siniq*xnoi
-      xh3  = 0.d0
-
-c     Store lunar coefficients: dsstate(15:26)
       dsstate(15) = ee2
       dsstate(16) = ee3
       dsstate(17) = xi2
@@ -1356,11 +1339,18 @@ c     Earth rotation rate (rad/min)
       ne = twopi / 1440.d0
       ratio = n0dd / ne
 
-      if (ratio .ge. 0.9d0 .and. ratio .le. 1.1d0) then
+c     Resonance windows as in Vallado dsinit (KSROP #34): 1-day for
+c     0.0034906585 < n < 0.0052359877 rad/min; half-day only for
+c     8.26e-3 <= n <= 9.24e-3 rad/min AND e >= 0.5 (Molniya-type;
+c     near-circular 12-h orbits such as GPS are not resonant here).
+c     ratio is kept for reference only.
+      if (n0dd .gt. 0.0034906585d0 .and.
+     &    n0dd .lt. 0.0052359877d0) then
 c        Synchronous resonance (GEO)
          iresfl = 1
-      else if (ratio .ge. 1.9d0 .and. ratio .le. 2.1d0) then
-c        Half-day resonance (GPS, Molniya)
+      else if (n0dd .ge. 8.26d-3 .and. n0dd .le. 9.24d-3 .and.
+     &         ecc0 .ge. 0.5d0) then
+c        Half-day resonance (Molniya-type)
          iresfl = 2
       else
 c        No resonance
@@ -1626,18 +1616,42 @@ c     Total periodics
       pgh = pgh_s + pgh_l
       ph  = ph_s + ph_l
 
-c     Apply corrections
-      ep     = ep + pe
-      xincp  = xincp + pinc
-      omegap = omegap + pgh
-      mp     = mp + pl
-
-c     Apply node correction accounting for inclination
+c     Apply periodics (Vallado dpper, init='n', opsmode 'i'; the
+c     perturbed-inclination Lyddane switch at 0.2 rad).  KSROP #34
+      xincp = xincp + pinc
+      ep    = ep + pe
       sinip = dsin(xincp)
       cosip = dcos(xincp)
-      if (dabs(sinip) .gt. 1.d-12) then
-         xnodep = xnodep + ph / sinip
-         omegap = omegap - ph * cosip / sinip
+      if (xincp .ge. 0.2d0) then
+         ph     = ph / sinip
+         pgh    = pgh - cosip*ph
+         omegap = omegap + pgh
+         xnodep = xnodep + ph
+         mp     = mp + pl
+      else
+c        Lyddane modification for low inclination
+         sinop = dsin(xnodep)
+         cosop = dcos(xnodep)
+         alfdp = sinip*sinop
+         betdp = sinip*cosop
+         dalf  =  ph*cosop + pinc*cosip*sinop
+         dbet  = -ph*sinop + pinc*cosip*cosop
+         alfdp = alfdp + dalf
+         betdp = betdp + dbet
+         xnodep = dmod(xnodep, twopi)
+         xls   = mp + omegap + pl + pgh
+     &         + (cosip - pinc*sinip)*xnodep
+         xnoh  = xnodep
+         xnodep = datan2(alfdp, betdp)
+         if (dabs(xnoh - xnodep) .gt. pi) then
+            if (xnodep .lt. xnoh) then
+               xnodep = xnodep + twopi
+            else
+               xnodep = xnodep - twopi
+            end if
+         end if
+         mp     = mp + pl
+         omegap = xls - mp - cosip*xnodep
       end if
 
 c     Clamp eccentricity
@@ -1708,7 +1722,9 @@ c        Compute time derivatives
          xnddt = xnddt * xfact
 
 c        Simple integration: update mean motion
-         nm = n0dd + xndt
+c        Mean-motion change grows from zero at epoch (Vallado dspace:
+c        nm = xni + xndt*ft + ...); first-order here.  KSROP #34
+         nm = n0dd + xndt*tsince
 
       else if (iresfl .eq. 2) then
 c        Half-day resonance
@@ -1773,7 +1789,9 @@ c        Fractional last step
      &          d5433*dsin(-xli + dsstate(2)
      &          - dsstate(1))
 
-         nm = xni + xndt
+c        Vallado dspace: nm = xni + xndt*ft (+ xnddt*ft**2/2);
+c        zero change at ft = 0.  KSROP #34
+         nm = xni + xndt*ft
          xli = xli + ft*(xni + xndt)
          atime = tsince
       end if
@@ -1881,7 +1899,10 @@ c     Recover original mean motion and semi-major axis
      &      / (1.d0-ecc0*ecc0)**1.5d0
 
       n0dd = n0 / (1.d0 + del0)
-      a0dd = a0 / (1.d0 - del0)
+c     Vallado initl: ao = (xke/no'')**(2/3), consistent with sgp4()'s
+c     am = (xke/nm)**(2/3); STR#3's a0/(1-del0) differs at O(del**2)
+c     (~11 km at e = 0.995).  KSROP #34
+      a0dd = (ke / n0dd) ** (2.d0/3.d0)
 
 c     No period rejection for deep-space (that's the whole point)
 
@@ -1975,6 +1996,11 @@ c     ============================================================
      &              r_teme, v_teme, ierr)
 c
 c     SDP4 propagation at tsince minutes from epoch.
+c     At tsince = 0 this reproduces Vallado SDP4 (python-sgp4 2.27,
+c     test/test_tle2sv_ref.F).  At tsince /= 0 the deep-space
+c     secular rates (tle_ds_init) and the resonance integrator
+c     (tle_ds_resint) are SIMPLIFIED -- not a full SDP4 propagator
+c     (KSROP #34).
 c
 c     Output
 c       r_teme(3) : position in TEME frame (km)
@@ -2066,6 +2092,13 @@ c     Re-clamp eccentricity after periodics
       if (ecc_t .lt. 1.d-6) ecc_t = 1.d-6
       if (ecc_t .gt. 0.999d0) ecc_t = 0.999d0
 
+c     Negative perturbed inclination: flip (Vallado sgp4)
+      if (xincp .lt. 0.d0) then
+         xincp = -xincp
+         xnode = xnode + pi
+         omega = omega - pi
+      end if
+
 c     Update cosio/sinio from perturbed inclination
       cosip = dcos(xincp)
       sinip = dsin(xincp)
@@ -2076,9 +2109,16 @@ c     Long-period periodics (J3 term)
       if (pl .lt. 1.d-12) pl = 1.d-12
       aynl = -0.5d0 * (j3/j2) * sinip / pl
       ayn  = ecc_t * dsin(omega) + aynl
+c     J3 long-period term in the mean longitude (Vallado xlcof)
+      if (dabs(1.d0+cosip) .gt. 1.5d-12) then
+         xlcof = -0.25d0*(j3/j2)*sinip*(3.d0+5.d0*cosip)
+     &         / (1.d0+cosip)
+      else
+         xlcof = -0.25d0*(j3/j2)*sinip*(3.d0+5.d0*cosip) / 1.5d-12
+      end if
 
 c     Solve Kepler's equation for (E + omega)
-      xl = mp + omega + xnode
+      xl = mp + omega + xnode + xlcof*axn/pl
       u  = dmod(xl - xnode, twopi)
       if (u .lt. 0.d0) u = u + twopi
 
@@ -2124,8 +2164,9 @@ c     Short-period preliminary quantities
       theta2 = cosip * cosip
 
 c     Short-period J2 corrections
+c     STR#3: TEMP2 = CK2/PL**2 in the constant term (KSROP #34)
       rk = rl*(1.d0 - 1.5d0*(k2/(re_km**2))*dsqrt(1.d0-el2)/
-     &     (pl)*(3.d0*theta2-1.d0)) +
+     &     (pl*pl)*(3.d0*theta2-1.d0)) +
      &     0.5d0*(k2/(re_km**2))*(1.d0-theta2)/pl * cos2u
       uk = su - 0.25d0*(k2/(re_km**2))/(pl*pl)*
      &     (7.d0*theta2-1.d0) * sin2u
@@ -2163,8 +2204,14 @@ c     Position (km) and velocity (km/s)
       r_teme(2) = mrt * uy
       r_teme(3) = mrt * uz
 
-      rdotk  = rdotl * re_km / 60.d0
-      rfdotk = rvdotl * re_km / 60.d0
+c     Short-period J2 velocity corrections (STR#3 RDOTK, RFDOTK;
+c     Vallado mvt, rvdot).  xnl = current mean motion (rad/min).
+      xnl  = ke / (a_t*dsqrt(a_t))
+      tmp1 = (k2/(re_km**2)) / pl
+      rdotk  = (rdotl - xnl*tmp1*(1.d0-theta2)*sin2u)
+     &       * re_km / 60.d0
+      rfdotk = (rvdotl + xnl*tmp1*((1.d0-theta2)*cos2u
+     &       + 1.5d0*(3.d0*theta2-1.d0))) * re_km / 60.d0
 
       v_teme(1) = rdotk*ux + rfdotk*vx
       v_teme(2) = rdotk*uy + rfdotk*vy
