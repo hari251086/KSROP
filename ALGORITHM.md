@@ -45,7 +45,8 @@ Read from `input.dat` (via `driver_KS.F`) in this fixed order:
   km / km/s.
 - Initial calendar epoch `cal0(6)` = [yr, mo, dy, hr, mn, sc].
 - `nrev` (revolutions to propagate), `istep` (RKG4 sub-steps per
-  revolution), `tole` (integration tolerance, default `1e-15`).
+  revolution), `tole` (integration tolerance, default `1e-15`; still read,
+  unused since v2.13.1).
 - Force-model flags `n_force(3)` = [geo, sun, moon] on/off, plus
   `ngeo_deg`/`nsun_deg`/`nmoon_deg` (Legendre expansion degree per force;
   geo reads from `EGM2008_to2190_TideFree` but is capped at
@@ -75,8 +76,10 @@ Read from `input.dat` (via `driver_KS.F`) in this fixed order:
    `r2d`, `amue`, `AU`, `R_Earth`) from `const_new.dat` — the single source
    of truth for physical constants. Load `ATM.DAT` into `ALT_atm`/`DEN_atm`/
    `SCH_atm` arrays.
-2. **Coordinate round-trip + force setup**: `car2oe`/`oe2car` round-trip the
-   input Cartesian state (self-consistency check), compute the Julian date
+2. **Force setup**: the input Cartesian state is used as read (up to
+   v2.13.0 it was round-tripped through `car2oe`/`oe2car`, whose arc
+   cosines near ±1 moved perigee and near-circular starts by up to
+   ~1.5e-8 r — issue #38), compute the Julian date
    via `cal2jd`, call `force_models` to resolve which perturbations are
    active, and (if `ngeo_deg>1`) precompute zonal-harmonic coefficients via
    `geo_coeff`.
@@ -152,7 +155,7 @@ Read from `input.dat` (via `driver_KS.F`) in this fixed order:
 ```mermaid
 flowchart TD
     A[Read input.dat / TLE via tle2opm] --> B[init_constants, load ATM.DAT]
-    B --> C[car2oe/oe2car round-trip, force_models setup]
+    B --> C[cal2jd, force_models setup]
     C --> D[car2ks: Cartesian to KS regular elements]
     D --> E{Revolution loop}
     E --> F[RKG4 sub-step: oblateness + third-body + drag + SRP]
@@ -324,7 +327,7 @@ Rtilt rotation-covariance checks, 2026-08-10 — see below),
 `test_dvdt_tess.F` (7, tesseral $dU/dt$
 energy-element term, `feature/tesseral-energy-time-dependence` branch —
 see below), `test_drag.F` (14, shared `DragOblateCorotating.F`
-subroutines, 2026-08-10 — see below), plus `test_driver.py` (10),
+subroutines, 2026-08-10 — see below), plus `test_driver.py` (11),
 `test_initial_conditions.py` (110, multi-orbit sweep), and
 `test/test_xjr_validation.py` (34, zonal geopotential cross-validated
 against Xavier James Raj's PhD thesis — see below) in Python. CI
@@ -372,6 +375,17 @@ Permanent regression: `test/test_xjr_validation.py` (34 checks, tolerances
 set several times wider than the residuals actually observed, to absorb
 ifx-vs-gfortran RK4-Gill roundoff without masking an actual force-law
 regression).
+
+**Zonal propagation against an independent KS implementation (2026-12-28,
+issues #37/#38)**: KS-Obl's `analysis/ksrop_crosscheck.py` runs `driver_KS`
+unchanged (geopotential only, rows m = 0, degree 2, 4, 36, 72) for LEO,
+MEO, GTO and Molniya from perigee over 10 revolutions, against an RK8
+reference of the same KS element equations written separately in KS-Obl.
+At equal E the states agree to 0.20 mm (the 9 decimals of
+`Regular.out`) from 180–360 steps per revolution. Two defects surfaced and
+were fixed in v2.13.1: the time came out late by 3.333e-12 of the elapsed
+time (11-digit Gill coefficients in `rkgil`, #37), and the start state
+moved by up to ~1.5e-8 r (`car2oe`/`oe2car` round trip, #38).
 
 **(2,2) tesseral term (issue #29, 2026-08-08)**: the KS-element force law
 itself was verified exactly twice — symbolically against this repo's own

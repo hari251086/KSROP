@@ -243,8 +243,11 @@ c     -----------------------------------------------------------
      &      '(input/SW-All.csv or input/ATM2D.DAT not found)'
       end if
 
-      call car2oe(x,xd,pek)
-      call oe2car(pek,x,xd,tole)
+c     v2.13.1 (issue #38): the OPM state is used as read. It used to
+c     pass through car2oe/oe2car first, whose arc cosines near +-1
+c     (perigee, apogee, near-circular orbits) moved it by up to
+c     ~1.5e-8 r (0.1-0.6 m). tole is still read from input.dat (line 1)
+c     but no longer used.
       call cal2jd(cal,djulian)
       call force_models(n_force,ngeo_deg,amuS,amuM)
       if (IPSR .eq. 0) PSR_srp = 0.d0
