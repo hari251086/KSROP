@@ -24,6 +24,13 @@ c     -------------------------------------------------------------
 c     integrators
 c     -------------------------------------------------------------
 c     ks-orbital integrator
+c     Runge-Kutta-Gill, 4th order; stage coefficients 1/2, 1 - 1/sqrt(2)
+c     and 1 + 1/sqrt(2). v2.13.1 (issue #37): the last two were given
+c     to 11 digits (0.29289321881, 1.7071067812), so a step integrated
+c     a constant rate with the relative error 3.333e-12 at any step
+c     size; the time element, whose rate is mostly mu/(8 w^3), came out
+c     late by 3.333e-12 of the elapsed time (~0.8 m/yr along-track in
+c     LEO). Now given to 20 digits.
       function rkgil(n,y,f,x,h,nt)
       implicit double precision (a-h,o-z)
       dimension y(10),f(10),q(10)
@@ -35,9 +42,9 @@ c     ks-orbital integrator
          a=0.5d0
       x=x+h/2.0d0 
       go to 5 
-    2 a=0.29289321881d0 
-      go to 5 
-    3 a=1.7071067812d0
+    2 a=0.29289321881345247560d0
+      go to 5
+    3 a=1.70710678118654752440d0
       x=x+h/2.0d0 
       go to 5 
     4 do 41 i=1,n 

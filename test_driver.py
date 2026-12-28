@@ -17,6 +17,7 @@ Checks
   7. Semi-major axis matches vis-viva  (rel err < 1e-6)
   8. Semi-major axis conserved over 1 revolution  (rel err < 1e-6)
   9. ksrop.opm written and contains STATE_VECTOR keyword
+ 10. driver starts from the OPM state as given (issue #38)
 
 Usage
 -----
@@ -268,6 +269,44 @@ def main():
         with open('output/ksrop.opm') as f:
             opm_ok = any('STATE_VECTOR' in line for line in f)
     check('ksrop.opm written with STATE_VECTOR block', opm_ok)
+
+    # --------------------------------------------------------
+    # Test 10 (issue #38): the driver starts from the OPM state as
+    # given, to all its digits. Its own short run (1 rev, 36 steps)
+    # from a circular 500 km orbit (i = 51.6 deg, node 40 deg), given
+    # to 17 digits. The driver prints the state it starts from
+    # (print *, x, xd) before the first ===== line. Up to v2.13.0 it
+    # passed the state through car2oe/oe2car first, whose arc cosines
+    # near 1 moved this start by 0.145 m (2e-8 of r).
+    # --------------------------------------------------------
+    a_c, ci, si = 6878.1363, math.cos(math.radians(51.6)), math.sin(math.radians(51.6))
+    cn, sn = math.cos(math.radians(40.0)), math.sin(math.radians(40.0))
+    vc = math.sqrt(MU / a_c)
+    x_opm = [a_c*cn, a_c*sn, 0.0]
+    xd_opm = [-vc*sn*ci, vc*cn*ci, vc*si]
+    with open('input/input.opm', 'w') as f:
+        f.write('CCSDS_OPM_VERS = 2.0\nMETA_START\nCENTER_NAME    = EARTH\n'
+                'REF_FRAME      = EME2000\nTIME_SYSTEM    = UTC\nMETA_STOP\n'
+                'EPOCH          = 2016-09-20T00:00:00.000\n')
+        for key, val in zip(('X', 'Y', 'Z', 'X_DOT', 'Y_DOT', 'Z_DOT'), x_opm + xd_opm):
+            f.write(f'{key:<15}= {val:.17e}\n')
+    with open('input/input.dat', 'w') as f:
+        f.write('1 36 1d-15\n0 0 0\n50.0 0 7.2921150d-5 3.35281066d-3 1.0\n1.2 0.01 0 1\n')
+    run2 = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    start = []
+    for line in run2.stdout.split('=====')[0].splitlines():
+        try:
+            start += [float(v) for v in line.split()]
+        except ValueError:
+            start = []
+    ok = run2.returncode == 0 and len(start) == 6
+    drs = dvs = float('nan')
+    if ok:
+        drs = mag([start[i] - x_opm[i] for i in range(3)]) / mag(x_opm)
+        dvs = mag([start[3 + i] - xd_opm[i] for i in range(3)]) / mag(xd_opm)
+        ok = drs < 1e-13 and dvs < 1e-13
+    check(f'driver starts from the OPM state    (rel < 1e-13, got {drs:.1e}, {dvs:.1e})', ok,
+          f'printed start {start}')
 
     # --------------------------------------------------------
     # Summary

@@ -15,6 +15,7 @@ c       8. solarnpv spurious close(1)
 c       9. cal2jd fractional seconds truncation
 c      10. oe2car destructive modification of input array
 c      11. atan3 division by zero when b=0
+c      12. rkgil Gill coefficients to 11 digits (issue #37)
 c     -------------------------------------------------------
       program test_bugs
 
@@ -416,6 +417,36 @@ c     Also test atan3(0, 0) — both zero
          write(*,'(A,F12.6)')
      &      '  [PASS]  Bug11 atan3(0,0) is finite =', res_atan2
          npass = npass + 1
+      end if
+
+c     ==============================================================
+c     Bug 12 (issue #37): rkgil's stage coefficients 1 -+ 1/sqrt(2)
+c     were given to 11 digits, so one step of dy/dx = 1 gave
+c     h*(1 + 3.333e-12) instead of h. With them to 20 digits the step
+c     is exact to rounding: one step of h = 1 from y = 0 must give 1
+c     to 1e-14 (the old values: 3.3e-12).
+c     ==============================================================
+      write(*,*) ''
+      write(*,*) '  --- Bug 12: rkgil Gill coefficients (#37) ---'
+
+      y(1) = 0.d0
+      nt = 0
+      h_step = 1.d0
+      x_rk = 0.d0
+      do kstage = 1, 4
+         f(1) = 1.d0
+         rkg_ret = rkgil(1, y, f, x_rk, h_step, nt)
+      end do
+      rk_err = dabs(y(1) - 1.d0)
+      if (rk_err .lt. 1.d-14 .and. nt .eq. 0) then
+         write(*,'(A,E10.3)')
+     &      '  [PASS]  Bug12 constant rate exact, rel err=', rk_err
+         npass = npass + 1
+      else
+         write(*,'(A,E10.3,A,I2)')
+     &      '  [FAIL]  Bug12 constant rate rel err=', rk_err,
+     &      ' (old 11-digit coefficients: 3.3e-12), nt=', nt
+         nfail = nfail + 1
       end if
 
 c     ==============================================================

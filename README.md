@@ -86,7 +86,7 @@ KSROP/
 │   ├── fixture_geo_coeff.dat              Gravity-coefficient fixture (geo_coeff_body tests)
 │   ├── fixture_xjr_ch2_zonal.dat          J2..J36 zonal coefficients (thesis Table 2.1)
 │   └── fixture_xjr_ch3_zonal.dat          GEM-T2 zonal coefficients (thesis Table 3.1A)
-├── test_driver.py                       Integration test (10 checks)
+├── test_driver.py                       Integration test (11 checks)
 ├── test_initial_conditions.py           Multi-orbit test (110 checks)
 ├── benchmark.py                         Performance profiler
 ├── lint_check.sh                        Automated F77 lint checks (line length, precision, common blocks)
@@ -306,7 +306,7 @@ Reads `input/tle2opm.cfg`, selects closest TLE entry by NORAD/epoch, converts vi
 ./test_legendre_tess.exe                     # 36 singularity-free general (n,m) force tests (incl. Rtilt rotation-covariance)
 ./test_dvdt_tess.exe                         # 7 time-dependent tesseral dU/dt tests
 ./test_drag.exe                              # 14 shared drag-model (DragOblateCorotating.F) checks
-python test_driver.py driver_KS.exe          # 10 integration tests
+python test_driver.py driver_KS.exe          # 11 integration tests
 python test_initial_conditions.py driver_KS.exe  # 110 multi-orbit tests
 python test/test_xjr_validation.py driver_KS.exe # 34 zonal geopotential vs. XJR thesis checks
 
@@ -372,7 +372,7 @@ Z_DOT          =      7.623865946 [km/s]
 ### `input.dat` — Simulation parameters
 
 ```
-nrev  istep  tole               ! Revolutions, steps/revolution, integrator tolerance
+nrev  istep  tole               ! Revolutions, steps/revolution, tolerance (read; unused since v2.13.1)
 n_geo  n_sun  n_moon            ! Force model flags (non-zero = on, 0 = off)
 BN  IDRAG  WE_rot  EPS_f  FR_rot   ! Drag parameters
 CR  AM  IPSR  ISHAD             ! SRP parameters
@@ -672,3 +672,4 @@ EGM2008 streaming read: O(n²) lines for degree n (J2 = 3 lines, not 2.4M).
 | 2026-11-22 | **TLE reader decodes `T` catalog numbers** (#33). `tle_parse1` (`src/TLEread.F`) no longer excludes a `T` lead letter from Alpha-5 decoding: `T0298` is now 270298, not -1. v2.11.2 had excluded `T` on the premise that Space-Track's analyst-object `T####` IDs are not Alpha-5 numbers. Real data contradicts that: Space-Track's `gp_history` for NORAD_CAT_ID 270298 returns exactly the `T0298` lines, so OREM could never match these objects (5 failures in OREM-Watchlist's first cloud run). Checks T34 (`T0003` -> 270003), T96 (last entry of `input/example_multi.tle.txt`, `T0449` -> 270449) and T108 (all 234 `T####` entries decode into 270000-279999, none left at -1) updated. TLE suite 149/149; all 10 fpm suites (530 checks) pass with ifx and gfortran. Tagged `v2.12.2`. |
 | 2026-12-05 | **Plain-language guide to KS space.** New `docs/KS_SPACE_EXPLAINED.md`: what KS space is and why KSROP calculates on it, for readers with no maths background. It includes two figures that follow the reader's light or dark theme, and a table of how uneven a satellite's pace is in ordinary seconds versus the KS clock (stretch 0.7: 5.7× vs 1.4×). `docs/ks-space.html` is an interactive version, and `docs/figures/make_ks_figures.py` redraws the figures and prints the table. GitHub Pages now serves `docs/` from `main`, so the interactive page is live at <https://hari251086.github.io/KSROP/ks-space.html>. Documentation only; no code or version change. |
 | 2026-12-11 | **`tle2sv` epoch state now matches reference SGP4/SDP4** (#34). Found while checking OREM's zone-start states for the manuscript revision: against python-sgp4 2.27 (Vallado et al. 2006) at `tsince = 0`, v2.12.2 was off by a median 1.7 m/s and 3.3 km in a near Earth, and 21 km in a (up to thousands of km) in deep space. Fixes in `src/TLEread.F`: the short-period J2 velocity terms (STR#3 `RDOTK`/`RFDOTK`), `CK2/PL**2` in `rk`, the J3 `xlcof` mean-longitude term, Vallado's `ao = (xke/n0'')**(2/3)`, a line-for-line port of Vallado's `dscom` (the old one fixed the lunar node, ignored the satellite node and zeroed half the periodic coefficients), the Lyddane branch in the lunar-solar periodics, the negative-inclination flip, Vallado's resonance windows (half-day needs e >= 0.5, so GPS is not resonant) and a resonance mean-motion change that is zero at epoch. All 57 test epochs (SGP4-VER plus a GTO-class object) now agree to 0.4 m and 0.1 mm/s. New `test/test_tle2sv_ref.F` (12 SGP4-VER reference vectors); `test_tle2sv` DS3 now expects GPS `iresfl = 0`. `tsince ≠ 0` propagation stays simplified (documented in the routine headers; no caller uses it). All 11 fpm suites (542 checks) pass with ifx; the TLE suites also with gfortran. Tagged `v2.13.0`. |
+| 2026-12-28 | **Time element exact; start state used as given** (#37, #38; found by the cross-check of KS-Obl's KS numerical propagator against `driver_KS`, zonal field J2–J72, which agreed to 0.2 mm at equal E). #37: `rkgil`'s Gill coefficients 1 ∓ 1/√2 were given to 11 digits (0.29289321881, 1.7071067812), so a step integrated a constant rate with the relative error 3.333e-12 at any step size; the time element, whose rate is mostly μ/(8w³), came out late by 3.333e-12 of the elapsed time (about 0.8 m per year along-track in LEO). Now 20 digits; new `test_bugs` Bug12 (one step of y′ = 1 exact to 1e-14; the old values give 3.3e-12). #38: `driver_KS` passed the OPM state through `car2oe`/`oe2car` before starting; their arc cosines near ±1 moved perigee and near-circular starts by up to ~1.5e-8 r (0.145 m for a circular 500 km orbit). The state is now used as read (`tole` is still read, unused); new `test_driver.py` check 10 (old driver: 2.1e-8, now 0). All 11 fpm suites (543 checks) pass with ifx and gfortran (static); `test_driver.py` 11/11. Tagged `v2.13.1`. |
