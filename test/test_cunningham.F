@@ -19,6 +19,7 @@ c     -------------------------------------------------------
       dimension Cnm(0:4,0:4), Snm(0:4,0:4)
       dimension Cnm2(0:4,0:4), Snm2(0:4,0:4)
       dimension cj_ref(4)
+      dimension qleg(4), Rid3(3,3)
 
       npass = 0
       nfail = 0
@@ -117,6 +118,86 @@ c     ---------------------------------------------------------
      &              cj_ref(3), 1.d-14, npass, nfail)
       call assert_d('CG5 S20 identically zero (zonal has no S)',
      &              Snm(2,0), 0.d0, 1.d-14, npass, nfail)
+
+c     ---------------------------------------------------------
+c     CP1-CP3 (v2.14.0, KSROP#39): sign of the potential. The KS
+c     force routines treat V as a potential ENERGY, so
+c     tess_legendre_force's v_pert must equal -U/mu, U being the
+c     textbook geodesy force function built here from the RAW
+c     fixture rows (unnormalized C_nm = N_nm*C-bar, no Condon-
+c     Shortley phase, C_n0 = -J_n) -- independent of every KSROP
+c     coefficient loader. CP2 isolates the m>0 terms (m=1 and m=2):
+c     before v2.14.0 it gave v_pert = +U_tess/mu, the sign error
+c     GMAT confirmed. CP3 (m=0 only) pins the GMAT-validated zonal
+c     convention the m>0 terms must share.
+c     ---------------------------------------------------------
+      u(1) = 0.9d0
+      u(2) = 0.3d0
+      u(3) = -0.4d0
+      u(4) = 0.2d0
+      xp = u(1)**2 - u(2)**2 - u(3)**2 + u(4)**2
+      yp = 2.d0*(u(1)*u(2) - u(3)*u(4))
+      zp = 2.d0*(u(1)*u(3) + u(2)*u(4))
+      rp = dsqrt(xp*xp + yp*yp + zp*zp)
+      sph = zp/rp
+      xr = xp/rp
+      yr = yp/rp
+c     unnormalized geodesy coefficients from the fixture's raw rows
+      c20u = dsqrt(5.d0)*(-0.108262617385222d-02)
+      c21u = dsqrt(5.d0/3.d0)*0.123456789000000d-05
+      s21u = dsqrt(5.d0/3.d0)*0.987654321000000d-05
+      c22u = dsqrt(5.d0/12.d0)*0.243938357328313d-05
+      s22u = dsqrt(5.d0/12.d0)*(-0.140027370385934d-05)
+      c30u = dsqrt(7.d0)*0.253243187000000d-05
+      c31u = dsqrt(7.d0/6.d0)*0.203046201047864d-05
+      s31u = dsqrt(7.d0/6.d0)*0.248200415856872d-06
+      c40u = 3.d0*(-0.162351800000000d-05)
+c     U/mu = sum (R/r)^n/r P_nm(sin phi)(C cos m lam + S sin m lam),
+c     R_body = 1; cos(phi)cos(lam) = x/r, cos(phi)sin(lam) = y/r
+      uzon = c20u*0.5d0*(3.d0*sph**2 - 1.d0)/rp**3
+     &     + c30u*0.5d0*(5.d0*sph**3 - 3.d0*sph)/rp**4
+     &     + c40u*(35.d0*sph**4 - 30.d0*sph**2 + 3.d0)/8.d0/rp**5
+      utes = 3.d0*sph*(c21u*xr + s21u*yr)/rp**3
+     &     + 3.d0*(c22u*(xr*xr - yr*yr) + s22u*2.d0*xr*yr)/rp**3
+     &     + 1.5d0*(5.d0*sph**2 - 1.d0)*(c31u*xr + s31u*yr)/rp**4
+
+      do i = 1, 3
+         do j = 1, 3
+            Rid3(i,j) = 0.d0
+         end do
+         Rid3(i,i) = 1.d0
+      end do
+
+      call geo_coeff_tess_general('test/fixture_geo_coeff.dat', 4,
+     &                            Cnm, Snm)
+      call tess_legendre_force(u, 1.d0, 0.d0, Rid3, 4, Cnm, Snm,
+     &                         qleg, taudum, dvdum, vpert)
+      call assert_d('CP1 V = -U/mu, all loaded (n,m)', vpert,
+     &              -(uzon + utes), 1.d-16, npass, nfail)
+
+      do i = 0, 4
+         do j = 0, 4
+            Cnm2(i,j) = Cnm(i,j)
+            Snm2(i,j) = Snm(i,j)
+         end do
+         Cnm2(i,0) = 0.d0
+      end do
+      call tess_legendre_force(u, 1.d0, 0.d0, Rid3, 4, Cnm2, Snm2,
+     &                         qleg, taudum, dvdum, vpert)
+      call assert_d('CP2 V = -U/mu, m>0 terms only', vpert,
+     &              -utes, 1.d-16, npass, nfail)
+
+      do i = 0, 4
+         do j = 1, 4
+            Cnm2(i,j) = 0.d0
+            Snm2(i,j) = 0.d0
+         end do
+         Cnm2(i,0) = Cnm(i,0)
+      end do
+      call tess_legendre_force(u, 1.d0, 0.d0, Rid3, 4, Cnm2, Snm2,
+     &                         qleg, taudum, dvdum, vpert)
+      call assert_d('CP3 V = -U/mu, m=0 terms only', vpert,
+     &              -uzon, 1.d-16, npass, nfail)
 
 c     ---------------------------------------------------------
 c     CF1-CF5: tess_general_force at n=m=2 reproduces the

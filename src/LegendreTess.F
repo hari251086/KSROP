@@ -203,9 +203,10 @@ c     formula's value and sign exactly (bit-for-bit on a fixed test
 c     case with real m>0 coefficients), and independently via finite
 c     difference of the rotated potential.
 c
-c     Cnm/Snm are the SAME already-converted, correctly-signed,
-c     fully-normalized-to-unnormalized coefficient arrays
-c     geo_coeff_tess_general produces -- unchanged interface.
+c     Cnm/Snm are the SAME already-converted, fully-normalized-to-
+c     unnormalized coefficient arrays geo_coeff_tess_general
+c     produces, signed as potential-energy coefficients (-C, -S for
+c     every (n,m), KSROP#39 / v2.14.0) -- unchanged interface.
 c
 c     Rtilt (added 2026-08-10, KSROP issue TBD -- found via GMAT
 c     cross-validation of KSROP-Lunar/KSROP-Mars): 3x3 constant
