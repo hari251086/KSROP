@@ -215,10 +215,16 @@ flowchart TD
   issue #29's (2,2)-only formula, and singularity-free reformulation
   2026-08-09, superseding the original spherical-coordinate
   derivation): evaluated for every loaded $0\le m\le n\le n_{max}$,
-  $V = \sum_{n\ge2}\sum_{m=0}^{n} (R_{Earth}/r)^n
-  P_n^m(\sin\phi)\,[C_{nm}\cos(m\lambda)+S_{nm}\sin(m\lambda)]$.
+  $V = -\sum_{n\ge2}\sum_{m=0}^{n} (R_{Earth}/r)^n\,r^{-1}
+  P_n^m(\sin\phi)\,[C_{nm}\cos(m\lambda)+S_{nm}\sin(m\lambda)]$,
+  with $C_{nm},S_{nm}$ the unnormalized geodesy coefficients. $V$ is a
+  potential energy per unit $\mu$ (minus the geodesy force function),
+  so `geo_coeff_tess_general` stores $-C_{nm}$ and $-S_{nm}$ for every
+  $(n,m)$ (v2.14.0; before that the $m>0$ rows lacked the minus sign,
+  KSROP#39, §8).
   **$m=0$ is not a distinct "zonal" model — it is this same formula's
-  own $m=0$ row** ($P_n^0=P_n$, no $S_{n0}$ term, $C_{n0}=-J_n$).
+  own $m=0$ row** ($P_n^0=P_n$, no $S_{n0}$ term, $C_{n0}=-J_n$, so the
+  stored $m=0$ value is $+J_n$).
   KS-element force and time-element contributions:
   $q(j) = V\cdot u(j) + (r/2)\,\partial V/\partial u_j$, $\tau = -2rV -
   (r/2)\sum_j u(j)\,\partial V/\partial u_j$.
@@ -237,7 +243,7 @@ flowchart TD
   $\cos(m\lambda),\sin(m\lambda)$ scaled by $(\sqrt{x^2+y^2})^m$ are
   pure polynomials $X_m(x,y),Y_m(x,y)$ (De Moivre) — the
   $\cos^m(\phi)$ factors cancel exactly between the two, leaving
-  $V_{n,m} = R_{Earth}^n/r^{n+m+1}\cdot G(n,m)(z/r)\cdot
+  $V_{n,m} = -R_{Earth}^n/r^{n+m+1}\cdot G(n,m)(z/r)\cdot
   [C_{nm}X_m(x,y)+S_{nm}Y_m(x,y)]$: a pure $r$-power denominator, no
   singular factor anywhere. $G(n,m)$ (`G_general`) and $X_m/Y_m$
   (`XY_general`) are each computed via their own new three-term
@@ -394,13 +400,36 @@ arithmetic), and symbolically against Alvarellos (2009)'s independently
 published Mars areopotential (2,2) term, which also reproduced that
 paper's own derived $\lambda_{22}$/$J_{22}$ values to stated precision.
 A direct GMAT cross-check (Degree=2/Order=2 vs. Order=0, same LEO case)
-gave an order-of-magnitude-consistent but phase-differing result —
-traced to `gmst_deg` being a mean (IAU 1982) sidereal-time formula versus
-GMAT's precise Earth-orientation kernels, not a force-law defect (see §9).
+gave an order-of-magnitude-consistent but phase-differing result. It
+was attributed at the time to `gmst_deg` being a mean (IAU 1982)
+sidereal-time formula; KSROP#39 (below) showed the real cause was the
+sign of the $m>0$ coefficients.
 Wiring into the live propagation loop confirmed genuinely active (not a
 silent no-op) via a controlled before/after run: ~27–35 m position
 divergence over 3 LEO revolutions with real vs. zeroed Earth (2,2)
 coefficients.
+
+**Sign of the $m>0$ terms (KSROP#39, v2.14.0, 2026-12-30)**: before
+v2.14.0, `geo_coeff_tess_general` (and the legacy `geo_coeff_tess22`)
+stored the $m>0$ coefficients as $+C_{nm}$, $+S_{nm}$, while the $m=0$
+rows were stored as $-C_{n0}=J_n$. The KS force routines treat $V$ as a
+potential energy, so every tesseral and sectorial term had the wrong
+sign. The formula checks in this section compare KSROP's derivations
+with each other, so they could not see an overall sign. A GMAT R2026a
+differential test (`scratch_gmat/c22_sign_test.py`: GMAT Degree 2
+Order 2 minus Order 0, against KSROP full degree 2 minus (2,0) only;
+LEO $a=7000$ km, $i=51.6°$, 15 revs, and GEO at 30° E, 3 revs; all
+other forces off) gave $\cos(S_K,S_G)=-1.00000$ in both cases before
+the fix and $+1.00000$ after it, with
+$\max|S_K-S_G|/\max|S_G| = 0.042$ (LEO) and 0.0018 (GEO). That
+residual is the J2-only difference between the two codes (1.7 km
+after 15 LEO revs, 62 m after 3 GEO revs), the same for every KSROP
+variant. New `test_cunningham.F` checks CP1–CP3 compare
+`tess_legendre_force`'s potential with $-U/\mu$ evaluated from the
+textbook geodesy formula (no Condon–Shortley phase) for the fixture's
+(2,0)–(4,0), (2,1), (2,2) and (3,1) rows; on the old code CP2 ($m>0$
+only) returns exactly the opposite sign. OREM is unaffected: it uses
+the zonal-only `geo_coeff_body` path.
 
 **General $(n,m)$ tesseral term (issue #30, 2026-08-08)**: 25 checks
 (`test_cunningham.F`) — 9 against Cunningham's own Table I closed forms,
@@ -702,7 +731,8 @@ to run up to `ntess_cap`.
   not a new derivation.
 - **`gmst_deg` is a mean (IAU 1982 polynomial) sidereal-time formula**, not
   a true-rotation-angle model (no UT1-UTC, nutation, or polar-motion
-  correction). Confirmed via a GMAT cross-check (§8) to be precise enough
+  correction). The KSROP#39 GMAT (2,2) test (§8) agrees to 0.2% at GEO
+  over 3 days with it. Precise enough
   for the ~130-day timescales the (2,2) term's real motivating use case
   (Mars areostationary libration, see KSROP-Mars) operates on, but not for
   sub-day tesseral-phase accuracy — a future fix if that precision is ever

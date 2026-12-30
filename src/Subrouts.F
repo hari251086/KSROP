@@ -732,6 +732,13 @@ c     (n+m)!] (XJR thesis eq. 3.3.1-3.3.2), which for (2,2) reduces
 c     to sqrt(5/12). Verified against known Earth literature values
 c     (C22~1.5745e-6, S22~-0.9038e-6) before trusting this factor.
 c
+c     Sign (v2.14.0, KSROP#39): returns c22 = -C22, s22 = -S22, the
+c     potential-energy sign tess22_force/the KS V convention needs
+c     (same as geo_coeff_body's J_n = -C_n0 and
+c     geo_coeff_tess_general). Before v2.14.0 it returned +C22/+S22,
+c     which gave the (2,2) term the wrong sign (confirmed against GMAT,
+c     KSROP#39). Legacy: driver_KS.F does not call it.
+c
 c     Phase 3 of issue #29 (tesseral harmonics) -- (2,2) only, not a
 c     general (n,m) loader; extend if/when a further term is needed.
 c
@@ -751,8 +758,8 @@ c     ============================================================
          read(7,*,end=10) ideg, iord, cnm, snm, sg1, sg2
          if (ideg .eq. 2 .and. iord .eq. 2) then
             xnorm = dsqrt(5.d0/12.d0)
-            c22 = xnorm*cnm
-            s22 = xnorm*snm
+            c22 = -xnorm*cnm
+            s22 = -xnorm*snm
             goto 10
          end if
       goto 20

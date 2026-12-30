@@ -71,15 +71,15 @@ KSROP/
 │   └── ksrop.opm                        Initial Keplerian elements (OPM)
 │
 ├── test/
-│   ├── test_subrouts.F                   Unit tests (82 checks)
-│   ├── test_tle.F                        TLE reader tests (147 checks)
+│   ├── test_subrouts.F                   Unit tests (87 checks)
+│   ├── test_tle.F                        TLE reader tests (149 checks)
 │   ├── test_tle2sv.F                     SGP4/SDP4/frame tests (156 checks)
 │   ├── test_tle2sv_ref.F                 tle2sv vs reference SGP4 vectors (12 checks)
 │   ├── test_tle2opm.F                    TLE-to-OPM pipeline tests (21 checks)
-│   ├── test_bugs.F                       Bug regression tests (17 checks)
+│   ├── test_bugs.F                       Bug regression tests (18 checks)
 │   ├── test_sw.F                         Space weather tests (17 checks)
-│   ├── test_cunningham.F                 General tesseral harmonics tests (26 checks, issue #30)
-│   ├── test_legendre_tess.F              Singularity-free general (n,m) force tests (32 checks)
+│   ├── test_cunningham.F                 General tesseral harmonics tests (29 checks, issues #30, #39)
+│   ├── test_legendre_tess.F              Singularity-free general (n,m) force tests (36 checks)
 │   ├── test_dvdt_tess.F                  Time-dependent tesseral dU/dt tests (7 checks)
 │   ├── test_drag.F                       Shared drag-model tests (14 checks, DragOblateCorotating.F)
 │   ├── test_xjr_validation.py            Zonal geopotential vs. XJR thesis Ch.2/3 (34 checks)
@@ -153,7 +153,7 @@ a CCSDS OEM trajectory (`KSROP_<timestamp>.oem`) and a KS-elements debug dump
 ### Step 3: Verify with the test suite
 
 ```bash
-make test       # build everything + run test_all.sh (677 checks + 5 lint rules)
+make test       # build everything + run test_all.sh (701 checks + 5 lint rules)
 ```
 
 If this passes, your build is behaving identically to the one verified in CI (see
@@ -295,14 +295,14 @@ Reads `input/tle2opm.cfg`, selects closest TLE entry by NORAD/epoch, converts vi
 ### Tests
 
 ```bash
-./test_subrouts.exe                          # 82 unit tests
-./test_bugs.exe                              # 17 regression tests
-./test_tle.exe                               # 147 TLE reader tests
+./test_subrouts.exe                          # 87 unit tests
+./test_bugs.exe                              # 18 regression tests
+./test_tle.exe                               # 149 TLE reader tests
 ./test_tle2sv.exe                            # 156 SGP4/SDP4/frame tests
 ./test_tle2sv_ref.exe                        # 12 reference-SGP4 epoch-state tests
 ./test_tle2opm.exe                           # 21 pipeline tests
 ./test_sw.exe                                # 17 space weather tests
-./test_cunningham.exe                        # 26 general tesseral harmonics tests
+./test_cunningham.exe                        # 29 general tesseral harmonics tests (incl. potential sign vs textbook U, #39)
 ./test_legendre_tess.exe                     # 36 singularity-free general (n,m) force tests (incl. Rtilt rotation-covariance)
 ./test_dvdt_tess.exe                         # 7 time-dependent tesseral dU/dt tests
 ./test_drag.exe                              # 14 shared drag-model (DragOblateCorotating.F) checks
@@ -311,11 +311,11 @@ python test_initial_conditions.py driver_KS.exe  # 110 multi-orbit tests
 python test/test_xjr_validation.py driver_KS.exe # 34 zonal geopotential vs. XJR thesis checks
 
 # Lint + all tests in one command
-bash test_all.sh                             # lint + 523 Fortran + 154 integration
+bash test_all.sh                             # lint + 546 Fortran + 155 integration
 bash lint_check.sh                           # lint only (line length, precision, common blocks)
 ```
 
-**Total: 677 automated checks + 5 lint rules.**
+**Total: 701 automated checks + 5 lint rules.**
 
 ---
 
@@ -673,3 +673,4 @@ EGM2008 streaming read: O(n²) lines for degree n (J2 = 3 lines, not 2.4M).
 | 2026-12-05 | **Plain-language guide to KS space.** New `docs/KS_SPACE_EXPLAINED.md`: what KS space is and why KSROP calculates on it, for readers with no maths background. It includes two figures that follow the reader's light or dark theme, and a table of how uneven a satellite's pace is in ordinary seconds versus the KS clock (stretch 0.7: 5.7× vs 1.4×). `docs/ks-space.html` is an interactive version, and `docs/figures/make_ks_figures.py` redraws the figures and prints the table. GitHub Pages now serves `docs/` from `main`, so the interactive page is live at <https://hari251086.github.io/KSROP/ks-space.html>. Documentation only; no code or version change. |
 | 2026-12-11 | **`tle2sv` epoch state now matches reference SGP4/SDP4** (#34). Found while checking OREM's zone-start states for the manuscript revision: against python-sgp4 2.27 (Vallado et al. 2006) at `tsince = 0`, v2.12.2 was off by a median 1.7 m/s and 3.3 km in a near Earth, and 21 km in a (up to thousands of km) in deep space. Fixes in `src/TLEread.F`: the short-period J2 velocity terms (STR#3 `RDOTK`/`RFDOTK`), `CK2/PL**2` in `rk`, the J3 `xlcof` mean-longitude term, Vallado's `ao = (xke/n0'')**(2/3)`, a line-for-line port of Vallado's `dscom` (the old one fixed the lunar node, ignored the satellite node and zeroed half the periodic coefficients), the Lyddane branch in the lunar-solar periodics, the negative-inclination flip, Vallado's resonance windows (half-day needs e >= 0.5, so GPS is not resonant) and a resonance mean-motion change that is zero at epoch. All 57 test epochs (SGP4-VER plus a GTO-class object) now agree to 0.4 m and 0.1 mm/s. New `test/test_tle2sv_ref.F` (12 SGP4-VER reference vectors); `test_tle2sv` DS3 now expects GPS `iresfl = 0`. `tsince ≠ 0` propagation stays simplified (documented in the routine headers; no caller uses it). All 11 fpm suites (542 checks) pass with ifx; the TLE suites also with gfortran. Tagged `v2.13.0`. |
 | 2026-12-28 | **Time element exact; start state used as given** (#37, #38; found by the cross-check of KS-Obl's KS numerical propagator against `driver_KS`, zonal field J2–J72, which agreed to 0.2 mm at equal E). #37: `rkgil`'s Gill coefficients 1 ∓ 1/√2 were given to 11 digits (0.29289321881, 1.7071067812), so a step integrated a constant rate with the relative error 3.333e-12 at any step size; the time element, whose rate is mostly μ/(8w³), came out late by 3.333e-12 of the elapsed time (about 0.8 m per year along-track in LEO). Now 20 digits; new `test_bugs` Bug12 (one step of y′ = 1 exact to 1e-14; the old values give 3.3e-12). #38: `driver_KS` passed the OPM state through `car2oe`/`oe2car` before starting; their arc cosines near ±1 moved perigee and near-circular starts by up to ~1.5e-8 r (0.145 m for a circular 500 km orbit). The state is now used as read (`tole` is still read, unused); new `test_driver.py` check 10 (old driver: 2.1e-8, now 0). All 11 fpm suites (543 checks) pass with ifx and gfortran (static); `test_driver.py` 11/11. Tagged `v2.13.1`. |
+| 2026-12-30 | **Sign of the tesseral and sectorial (m > 0) geopotential terms fixed** (#39). `geo_coeff_tess_general` stored the m > 0 coefficients as +C, +S while the m = 0 rows were stored as −C (= J_n); the KS force routines treat V as a potential energy, so every tesseral and sectorial term had the wrong sign in every run with `ngeo_deg` ≥ 2. All rows are now stored as −C, −S (same change in the legacy `geo_coeff_tess22`). Found by reading the code and confirmed with a GMAT R2026a differential (2,2) test, now kept as `scratch_gmat/c22_sign_test.py`: cos(KSROP, GMAT) went from −1.00000 to +1.00000 in LEO (15 revs) and GEO (3 revs), with max|S_K − S_G| / max|S_G| = 0.042 (LEO) and 0.0018 (GEO), the J2-only difference between the codes. New `test_cunningham` checks CP1–CP3 compare the potential with −U/μ from the textbook geodesy formula; CP2 fails on the old code with the opposite sign. KSROP-Lunar and KSROP-Mars use this loader and need the new tag; OREM is unaffected (zonal-only `geo_coeff_body`). All 11 fpm suites (546 checks) pass with ifx on a clean build; `test_driver.py` 11/11, `test_initial_conditions.py` 110/110, `test_xjr_validation.py` 34/34. Tagged `v2.14.0`. |

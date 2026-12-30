@@ -696,7 +696,8 @@ c     Phase 3). The fixture's "2 2" row carries Earth's own real
 c     EGM2008 C-bar22/S-bar22 values, so this also cross-checks the
 c     sqrt(5/12) normalization factor against known literature
 c     magnitudes (unnormalized C22~1.5745e-6, S22~-0.9038e-6), not
-c     just internal self-consistency.
+c     just internal self-consistency. Since v2.14.0 (KSROP#39) the
+c     loader returns the potential-energy sign, -C22 and -S22.
 c     ==============================================================
       write(*,*) ''
       write(*,*) '  --- geo_coeff_tess22 (degree-2 tesseral) ---'
@@ -705,15 +706,15 @@ c     ==============================================================
      &                      s22_t)
 
       call assert('GT1 C22 from fixture (2,2) row',
-     &            c22_t, dsqrt(5.d0/12.d0)*0.243938357328313d-5,
+     &            c22_t, -dsqrt(5.d0/12.d0)*0.243938357328313d-5,
      &            eps10, npass, nfail)
       call assert('GT2 S22 from fixture (2,2) row',
-     &            s22_t, dsqrt(5.d0/12.d0)*(-0.140027370385934d-5),
+     &            s22_t, -dsqrt(5.d0/12.d0)*(-0.140027370385934d-5),
      &            eps10, npass, nfail)
-      call assert('GT3 C22 near known Earth literature value',
-     &            c22_t, 1.5745d-6, 5.d-10, npass, nfail)
-      call assert('GT4 S22 near known Earth literature value',
-     &            s22_t, -0.9038d-6, 5.d-10, npass, nfail)
+      call assert('GT3 -C22 near known Earth literature value',
+     &            c22_t, -1.5745d-6, 5.d-10, npass, nfail)
+      call assert('GT4 -S22 near known Earth literature value',
+     &            s22_t, 0.9038d-6, 5.d-10, npass, nfail)
 
 c     ==============================================================
 c     tess22_force: (2,2) tesseral q(j)/tau contributions (issue

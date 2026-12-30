@@ -121,14 +121,20 @@ c     (2-delta_0m) factor is 1, not 2) to avoid a sqrt(2) error --
 c     handled by branching the (2-delta_0m) factor explicitly below,
 c     rather than folding delta_0m into the general formula.
 c
-c     Sign convention: m>0 rows take no sign flip (matching
-c     geo_coeff_tess22's own convention, independently validated via
-c     #29 Phase 5 and the Cunningham cross-check in #30). m=0 rows
-c     take EXACTLY the same negative sign as the former geo_coeff_body
-c     zonal loader's "c_j(n) = -sqrt(2n+1)*Cnm" (the traditional
-c     J_n = -C_n0 relabeling) -- verified to reproduce the old
-c     separate zonal V_pot/q(j)/Tau_geo terms exactly at m=0 before
-c     removing that separate code path (see ALGORITHM.md).
+c     Sign convention (v2.14.0, KSROP#39): EVERY row, m=0 and m>0
+c     alike, is stored as -N_nm*C-bar and -N_nm*S-bar. The force
+c     routines treat V = sum (R/r)^n/r P_nm [Cnm cos + Snm sin] as a
+c     potential ENERGY (V = -U/mu, U the geodesy force function
+c     mu/r [1 + sum (R/r)^n P_nm (C cos m lam + S sin m lam)]), so
+c     every geodesy coefficient enters with a minus sign. At m=0 this
+c     is the traditional J_n = -C_n0 (same as geo_coeff_body's
+c     "c_j(n) = -sqrt(2n+1)*Cnm"). Before v2.14.0 the m>0 rows were
+c     stored with NO minus sign, so every tesseral/sectorial term had
+c     the wrong sign: a GMAT R2026a differential (2,2) test (LEO and
+c     GEO, KSROP#39) gave cos(KSROP,GMAT) = -1.00000 before and
+c     +1.00000 after this fix. The earlier "#29 Phase 5" and #30
+c     cross-checks were consistency checks between KSROP's own
+c     formulas, so they could not catch an overall sign.
 c
 c     Missing (n,m) rows are left at zero (auto-detect: a lower-degree
 c     or zonal-only file leaves the corresponding entries inert, same
@@ -170,8 +176,8 @@ c     that ends below nmax is reported; the missing degrees stay 0.
                Snm(ideg,0) = 0.d0
             else
                xnorm = dsqrt(dble(2*ideg+1)*2.d0/ratio_fact)
-               Cnm(ideg,iord) = xnorm*cnmv
-               Snm(ideg,iord) = xnorm*snmv
+               Cnm(ideg,iord) = -xnorm*cnmv
+               Snm(ideg,iord) = -xnorm*snmv
             end if
          end if
       goto 20
@@ -216,8 +222,9 @@ c     floating-point noise) when Cnm/Snm contain only the (2,2) term
 c     -- the acceptance gate for trusting this general formula for
 c     every other (n,m).
 c
-c     Cnm/Snm are the already-converted, correctly-signed coefficient
-c     arrays from geo_coeff_tess_general -- no further sign/
+c     Cnm/Snm are the already-converted coefficient arrays from
+c     geo_coeff_tess_general, signed as potential-energy coefficients
+c     (-C, -S for every (n,m), KSROP#39) -- no further sign/
 c     normalization handling here.
 c     ============================================================
       implicit double precision (a-h,o-z)
