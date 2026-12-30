@@ -42,7 +42,7 @@ TEST_SW_SRC = test/test_sw.F src/swx.F src/Subrouts.F src/Legendre.F
 TEST_SW_BIN = test_sw
 
 TEST_CUNNINGHAM_SRC = test/test_cunningham.F src/Cunningham.F \
-                      src/Subrouts.F src/Legendre.F
+                      src/LegendreTess.F src/Subrouts.F src/Legendre.F
 TEST_CUNNINGHAM_BIN = test_cunningham
 
 TEST_LEGENDRE_TESS_SRC = test/test_legendre_tess.F src/LegendreTess.F \
