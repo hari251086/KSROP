@@ -429,7 +429,9 @@ variant. New `test_cunningham.F` checks CP1–CP3 compare
 textbook geodesy formula (no Condon–Shortley phase) for the fixture's
 (2,0)–(4,0), (2,1), (2,2) and (3,1) rows; on the old code CP2 ($m>0$
 only) returns exactly the opposite sign. OREM is unaffected: it uses
-the zonal-only `geo_coeff_body` path.
+the zonal-only `geo_coeff_body` path. Downstream, the same fix closed
+the consumers' degree/order-30 GMAT residuals after 3 orbits:
+KSROP-Mars 1.18% to 0.007%, KSROP-Lunar 0.49% (9.0 km) to 0.7 m.
 
 **General $(n,m)$ tesseral term (issue #30, 2026-08-08)**: 25 checks
 (`test_cunningham.F`) — 9 against Cunningham's own Table I closed forms,
