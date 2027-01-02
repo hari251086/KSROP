@@ -7,7 +7,7 @@ elements instead of raw Cartesian state, integrated with a 4th-order
 Runge-Kutta-Gill (RKG4) scheme. It is the foundational propagator this
 project's other repos build on: `OREM`, `KSROP-Lunar`, and `KSROP-Mars`
 each depend on this repo as a real fpm package (`git`+`tag` dependency in
-their own `fpm.toml`, e.g. `OREM`'s pinned `v2.2.0`), consuming KSROP's
+their own `fpm.toml`), consuming KSROP's
 library sources (`Subrouts.F`, `TLEread.F`, `Legendre.F`, the general
 (n,m) tesseral force law, and, since v2.11.0, the shared drag
 subroutines) directly rather than hand-copying files — see §10. `OREM`
@@ -389,6 +389,12 @@ truncated Sun/Moon series, same ephemerides, no KS elements):
 | Molniya | 30.01 d | 27 km | 6.1 m | 3.0 m | 1.6 m |
 | GEO | 29.91 d | 3.9 km | 4.8 m | 2.4 m | 1.1 m |
 
+These are errors at the end of the run. They oscillate with the change of
+$w$, and the largest values within the 30 days are higher: 99, 50 and 25 m
+(GTO), 25, 13 and 6.4 m (Molniya), 8.1, 4.0 and 2.0 m (GEO) at 72, 144 and
+288 steps. They halve with the step: $\Delta V$ is fourth order, but it is
+added only at the end of each step (§9).
+
 Permanent regression: `test/test_thirdbody_cart.py` (144 steps, limit 5 m;
 v2.14.1 fails all three) and TB1-TB5 in `test_subrouts.F`. GMAT R2026a
 (DE405; point-mass Earth, Sun and Moon; `scratch_gmat/
@@ -479,7 +485,10 @@ the fix and $+1.00000$ after it, with
 $\max|S_K-S_G|/\max|S_G| = 0.042$ (LEO) and 0.0018 (GEO). That
 residual is the J2-only difference between the two codes (1.7 km
 after 15 LEO revs, 62 m after 3 GEO revs), the same for every KSROP
-variant. New `test_cunningham.F` checks CP1–CP3 compare
+variant. Its cause is the pole: KSROP turns the geopotential about the
+J2000 pole, GMAT about the pole of date, 0.15° away. With the initial
+state given in the true equator of date the difference is 9.5 m and
+1.6 m (issue #41, `scratch_gmat/pole_of_date_check.py`). New `test_cunningham.F` checks CP1–CP3 compare
 `tess_legendre_force`'s potential with $-U/\mu$ evaluated from the
 textbook geodesy formula (no Condon–Shortley phase) for the fixture's
 (2,0)–(4,0), (2,1), (2,2) and (3,1) rows; on the old code CP2 ($m>0$
@@ -819,8 +828,13 @@ to run up to `ntess_cap`.
   but nothing consumed its output at runtime until now.
 - Within a step, $w$ does not yet contain the motion of the Sun and Moon;
   it is added at the end of the step (§5). What remains is a first-order
-  error of 2-3 m after 30 days at 144 steps per revolution (§8), far below
-  the effect of the analytical ephemerides.
+  error of at most 4-50 m within 30 days at 144 steps per revolution (§8),
+  below the effect of the analytical ephemerides.
+- **Pole of the Earth**: the driver passes the identity as `Rtilt`, so the
+  geopotential turns about the J2000 pole and not the pole of date (0.15°
+  away at the end of 2026). Effect after 30 days with J2 alone: 118 km at
+  500 km altitude, 281 km for Molniya, 6 km for a GTO, 0.6 km for GEO.
+  Open as issue #41.
 - Re-entry altitude threshold (80 km) is hardcoded, not configurable.
 - No adaptive step size — deliberate (KS regularization itself provides the
   numerical stability an adaptive scheme would otherwise be needed for),
@@ -840,8 +854,8 @@ to run up to `ntess_cap`.
   tag = "vX.Y.Z" }`) — real package resolution, not hand-copied files (that
   was the pre-fpm-era pattern, historical only; see §1 and project memory
   `project_ksrop_fpm_packaging`). Tags currently on record in each
-  consumer's own `fpm.toml`: `OREM` v2.2.0, `KSROP-Lunar` v2.10.0,
-  `KSROP-Mars` v2.11.0 (each consumer upgrades independently, so it is
+  consumer's own `fpm.toml`: `OREM`, `KSROP-Lunar` and
+  `KSROP-Mars` all v2.15.0 since 2027-01-02 (each consumer upgrades independently, so it is
   normal for these to differ from the latest tag and from each other).
   `KSROP-Lunar`/`KSROP-Mars` reuse this repo's general (n,m) tesseral force
   law (`tess_general_force`/`geo_coeff_body`) and, since v2.11.0, the shared
