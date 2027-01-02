@@ -124,8 +124,9 @@ c     (w update, #40)
 c     Pole-alignment rotation for tess_legendre_force (2026-08-10,
 c     found via KSROP-Lunar/KSROP-Mars's own GMAT cross-validation --
 c     see LegendreTess.F's Rtilt header note). Identity here: Earth's
-c     own EarthMJ2000Eq Z axis IS Earth's pole by definition, so no
-c     rotation is needed -- this repo's own geopotential is unchanged.
+c     geopotential is turned about the EarthMJ2000Eq Z axis, the mean
+c     pole of J2000. The pole of date is 0.15 deg away in 2026 and is
+c     not modelled yet (issue #41).
       dimension Rtilt_id(3,3)
 c     Drag: atmosphere tables and KS drag perturbation vectors
       dimension ALT_atm(ndim_atm),DEN_atm(ndim_atm),SCH_atm(ndim_atm)

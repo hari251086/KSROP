@@ -29,7 +29,7 @@ JD0 = 2457651.5                      # 2016-09-20 00:00
 CASES = {"gto": (24500., .73, 7., 45., 178., 45., 67),
          "molniya": (26600., .74, 63.4, 270., 270., 45., 60),
          "geo": (42164., .001, .1, 0., 0., 45., 30)}
-# The issue asks for 15 m at 144 steps per revolution; 2.1 to 3.0 m are reached.
+# The issue asks for 15 m at 144 steps per revolution; 2.1 to 3.0 m are reached at the end of the run.
 TOL_M = 5.0
 # t (s), x (km), v (km/s) of the Cartesian reference, 11520 steps per revolution
 REF = {

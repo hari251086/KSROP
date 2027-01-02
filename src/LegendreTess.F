@@ -217,8 +217,8 @@ c     equator and prime-meridian-node of date" frame, i.e. the frame
 c     whose Z axis IS the body's real rotation pole. This subroutine
 c     had NO such rotation before 2026-08-10 -- only the per-step
 c     prime-meridian (longitude) rotation via rotate_tess_coeffs --
-c     which is exactly correct for Earth (EarthMJ2000Eq's Z axis IS
-c     Earth's own pole, by definition) but was SILENTLY WRONG for any
+c     which is close for Earth (EarthMJ2000Eq's Z axis is the mean pole
+c     of J2000, not of date: issue #41) but was SILENTLY WRONG for any
 c     other body: it implicitly assumed the working frame's Z axis
 c     coincides with the target body's pole, which is false by ~35.6
 c     deg for Mars and ~23.5 deg for the Moon (IAU pole RA/Dec vs. the
