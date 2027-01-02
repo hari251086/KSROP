@@ -111,6 +111,9 @@ Read from `input.dat` (via `driver_KS.F`) in this fixed order:
    - Advance one RKG4 step in fictitious time $s$ (fixed step $dE_0 =
      2\pi/istep$, scaled by $\Gamma = w/w_{kep}$ to account for the
      perturbed-vs-Keplerian angular rate).
+   - After each full step, correct the energy element $w$ for the motion
+     of the Sun and Moon during the step (`third_body_dpot`,
+     `ks_shift_w`, §5). Position, velocity and time do not change.
    - Every step: check `h_alt = |r| - R_{Earth}`. If `h_alt` is NaN,
      terminate with `exit_code=2` (divergence). If `h_alt < 80` km, dump the
      re-entry point and terminate with `exit_code=1`.
@@ -182,8 +185,8 @@ flowchart TD
   between the perturbed and unperturbed angular rates, used to keep the
   fixed fictitious-time step aligned with real orbital phase under
   perturbation.
-- **Energy-element rate, $w^*$, includes a $dU/dt$ term for the geopotential
-  only** (`feature/tesseral-energy-time-dependence` branch, 2026-08-09;
+- **Energy-element rate, $w^*$, includes a $dU/dt$ term for the
+  geopotential** (`feature/tesseral-energy-time-dependence` branch, 2026-08-09;
   Sellamuthu 2018 PhD thesis eq. 2.54: $w^*=-(r/8w^2)\,dU/dt -
   (1/2w)(u^*\!\cdot\!L^T(u)P)$). Previously `z(10)` contained only the
   second (non-conservative drag/SRP) term — correct as long as every
@@ -203,13 +206,31 @@ flowchart TD
   (axisymmetric, structurally guaranteed — the $m$ factor in the
   derivation vanishes) — a genuine consequence of the physics, not a
   special case, which is why folding zonal into the same general formula
-  (below) changes nothing about it. **Third-body (Sun/Moon) is treated
-  as static for this purpose** — its own direction/distance change on
-  orbital (day-to-month) timescales, not the tesseral case's Earth-
-  rotation rate, and is not modeled as an energy-element source (a
-  dU/dt term for it was implemented and then explicitly removed,
-  2026-08-09 — see §8). See §8 for the full derivation provenance and
-  empirical verification.
+  (below) changes nothing about it. The Sun and Moon have no term in
+  $w^*$; their motion enters $w$ after each step instead (next item).
+  See §8 for the full derivation provenance and empirical verification.
+- **Energy element and the motion of the Sun and Moon** (issue #40,
+  v2.15.0). The Sun and Moon act through a potential $V_K$, and
+  $w^*=0$ for that part is exact only while they stand still (Sellamuthu
+  and Sharma 2020, Eqs. 22-25). When they move, $V_K$ changes at a fixed
+  satellite position, and the definition of $w$ (Eq. 5 of that paper),
+  $w^2=\mu/(2r)-|\dot{\mathbf r}|^2/4-V/2$, requires $w$ to change.
+  After every step:
+  1. `third_body_dpot` computes $\Delta V$, the change of $V_K$ over the
+     step caused by the body's motion alone. With $D(x;a,b)$ the change
+     at a fixed point $x$ when the body moves from its position at $a$
+     to that at $b$ (0, m, 1: start, middle and end of the step),
+     $d_1=\tfrac12[D(x_0;0,1)+D(x_1;0,1)]$,
+     $d_2=\tfrac12[D(x_0;0,m)+D(x_m;0,1)+D(x_1;m,1)]$ and
+     $\Delta V=(4d_2-d_1)/3$, which is fourth order. The mid-step state is
+     the second Gill stage, so no extra ephemeris call is needed.
+  2. `ks_shift_w` sets $w_{new}^2=w^2-\Delta V/2$, scales $u^*$ by
+     $w/w_{new}$ so that the velocity does not jump, and forms $\alpha$,
+     $\beta$ and $\tau$ again from $u$, $u^*$ and $t$.
+
+  No time derivative of $V_K$ is used, and `qsun`, `qmoon` and the time
+  element equation keep their form. With both bodies off the step is
+  skipped and the output is bit-identical to v2.14.1. See §8.
 - **General $(n,m)$ geopotential — the sole geopotential model**
   (unified 2026-08-09, superseding both the separate zonal path and
   issue #29's (2,2)-only formula, and singularity-free reformulation
@@ -315,17 +336,18 @@ relevant one level up, in `OREM`'s RSM step, which runs 9 independent
 aren't (run sequentially).
 
 ## 8. Validation & Accuracy
-689 total checks across 11 Fortran test programs and 3 Python integration
+715 total checks across 11 Fortran test programs and 4 Python integration
 scripts, run via `test_all.sh`
-(lint + all suites): `test_subrouts.F` (82, coordinate transforms/utility
-subroutines, incl. `gmst_deg`/`geo_coeff_tess22`/`tess22_force`),
-`test_tle.F` (147, TLE parsing), `test_tle2sv.F` (156,
+(lint + all suites): `test_subrouts.F` (98, coordinate transforms/utility
+subroutines, incl. `gmst_deg`/`geo_coeff_tess22`/`tess22_force` and
+`third_body_dpot`/`ks_shift_w`),
+`test_tle.F` (149, TLE parsing), `test_tle2sv.F` (156,
 SGP4/SDP4 + frame conversions), `test_tle2sv_ref.F` (12, epoch states vs reference SGP4
 vectors, #34), `test_tle2opm.F` (21, TLE-to-OPM pipeline),
-`test_bugs.F` (17, regression tests for specific historical bugs),
+`test_bugs.F` (18, regression tests for specific historical bugs),
 `test_sw.F` (17, epoch-resolved space weather — loader/interpolation
 correctness including a hand-verified exospheric-temperature value),
-`test_cunningham.F` (26, general $(n,m)$ tesseral harmonics incl. the
+`test_cunningham.F` (29, general $(n,m)$ tesseral harmonics incl. the
 $m=0$ geopotential-unification cross-check, issue #30),
 `test_legendre_tess.F` (36, singularity-free general-$(n,m)$ closed
 form incl. a decisive exact-pole regression, 2026-08-09, and the
@@ -334,19 +356,52 @@ Rtilt rotation-covariance checks, 2026-08-10 — see below),
 energy-element term, `feature/tesseral-energy-time-dependence` branch —
 see below), `test_drag.F` (14, shared `DragOblateCorotating.F`
 subroutines, 2026-08-10 — see below), plus `test_driver.py` (11),
-`test_initial_conditions.py` (110, multi-orbit sweep), and
+`test_initial_conditions.py` (110, multi-orbit sweep),
 `test/test_xjr_validation.py` (34, zonal geopotential cross-validated
-against Xavier James Raj's PhD thesis — see below) in Python. CI
+against Xavier James Raj's PhD thesis — see below), and
+`test/test_thirdbody_cart.py` (3, Sun and Moon against a Cartesian
+integration over 30 days, issue #40 — see below) in Python. CI
 (`ci.yml`) runs the full suite on every push/PR to `main`/`HS-dev` via
 `gfortran` on Ubuntu. Cross-validated against GMAT
 (project memory `project_ksrop_gmat_validation`): after fixing 6 real bugs
 found during that campaign (including a third-body force that had been
 *exactly zero* since an implicit-typing bug, and a wrong KS $z$-equation
 convention in an earlier version of this same repo's own history),
-Sun-only third-body agreement is ~1.2 m against GMAT reference ephemerides,
-full-force (drag+oblateness+third-body) agreement is 1.9 km over 2 GTO
-revolutions — with the drag model's own inherent spread (not a KSROP bug)
-identified as the dominant remaining source of that residual.
+the conservative force model (J2-J20, Sun, Moon, SRP; no drag) agrees with
+GMAT to 16 m over 2 GTO revolutions with the Sun at degree 4 and the Moon at
+degree 8, and to 0.18 km at degrees 2 and 3 (v2.15.0). Up to v2.14.1 the
+difference was 1.9 km, almost all of it the defect of issue #40 below.
+
+**Sun and Moon: energy element and time element (issue #40, v2.15.0,
+2027-01-02)**: up to v2.14.1 $w$ did not follow the motion of the Sun and
+Moon (§5), so the orbital period was slightly wrong and the satellite
+drifted along its orbit. A second defect was found during the fix:
+`Tau_3body1/2` used the Legendre values of the previous Gill stage, a time
+error of first order in the step (0.6 km for the GTO below at 144 steps per
+revolution). Both are fixed. Errors against an independent Cartesian
+integration of the same force model (`scratch_gmat/thirdbody_cart_ref.F`:
+degree-10 geopotential from Cunningham's recursion, gradient of the same
+truncated Sun/Moon series, same ephemerides, no KS elements):
+
+| Orbit | Time | v2.14.1, 144 steps/rev | v2.15.0, 72 | 144 | 288 |
+|---|---|---|---|---|---|
+| GTO, e = 0.73 | 29.49 d | 275 km | 4.0 m | 2.1 m | 1.1 m |
+| Molniya | 30.01 d | 27 km | 6.1 m | 3.0 m | 1.6 m |
+| GEO | 29.91 d | 3.9 km | 4.8 m | 2.4 m | 1.1 m |
+
+Permanent regression: `test/test_thirdbody_cart.py` (144 steps, limit 5 m;
+v2.14.1 fails all three) and TB1-TB5 in `test_subrouts.F`. GMAT R2026a
+(DE405; point-mass Earth, Sun and Moon; `scratch_gmat/
+thirdbody_gmat_check.py`, 288 steps) gives the same picture:
+
+| Orbit | Time | v2.14.1 - GMAT | v2.15.0 - GMAT | of which ephemerides |
+|---|---|---|---|---|
+| GTO | 29.6 d | 263 km | 0.53 km | 0.53 km |
+| Molniya | 30.0 d | 28 km | 0.049 km | 0.048 km |
+| GEO | 29.9 d | 3.6 km | 0.30 km | 0.30 km |
+
+The last column is a Cartesian integration with KSROP's own ephemerides
+minus GMAT. `solarnpv`/`lunarpv` against DE405 is now the whole difference.
 
 **Zonal geopotential vs. Xavier James Raj's PhD thesis (2026-08-10)**:
 a second, independent literature cross-check of the zonal ($m=0$)
@@ -577,7 +632,10 @@ caller-side type as the actual defect (a repeat of the `deg` typing
 bug found earlier on this same branch — see
 `feedback_fortran_implicit_typing_trap` in project memory). `aLegP`
 itself and all of its existing call sites in `driver_KS.F` were
-unaffected throughout.
+unaffected throughout. (Superseded 2027-01-02, issue #40: leaving the
+motion of the Sun and Moon out of $w$ was measured at 275 km after 29.5
+days for a GTO. $w$ is now corrected after each step, without a $dU/dt$
+term; see §5 and above.)
 
 **Geopotential unified: separate zonal path removed, folded into the
 general $(n,m)$ formula (2026-08-09, same branch, per explicit user
@@ -759,6 +817,10 @@ to run up to `ntess_cap`.
   #26; see §10 Dependencies and the README Revision History). The
   generator (`gen_atm2d_jr71.F`) had existed here since before the port,
   but nothing consumed its output at runtime until now.
+- Within a step, $w$ does not yet contain the motion of the Sun and Moon;
+  it is added at the end of the step (§5). What remains is a first-order
+  error of 2-3 m after 30 days at 144 steps per revolution (§8), far below
+  the effect of the analytical ephemerides.
 - Re-entry altitude threshold (80 km) is hardcoded, not configurable.
 - No adaptive step size — deliberate (KS regularization itself provides the
   numerical stability an adaptive scheme would otherwise be needed for),

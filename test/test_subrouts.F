@@ -14,6 +14,7 @@ c       read_cdm          public sample CDM (CCSDS 508.0-B-1 Annex)
 c       write_cdm/read_cdm  roundtrip
 c       shadfncyl         cylindrical shadow (sunlit + eclipse)
 c       shadfncone        conical shadow     (sunlit + umbra)
+c       third_body_pot, third_body_dpot, ks_shift_w   (issue #40)
 c     -------------------------------------------------------
       program test_subrouts
 
@@ -36,6 +37,9 @@ c     --- declarations ---
       dimension cj4(4), cj100(100)
       dimension altt(300), dent(300), scht(300)
       dimension ut(4), upt(4), umt(4), q22t(4)
+      dimension xa(3),xb(3),xc(3),ba(3),bb(3),bc(3)
+      dimension ysh(10),ush(4),ussh(4),xsh(3),vsh(3),x2sh(3),v2sh(3)
+      dimension errq(2)
       character*23 creation_str, tca_str
       integer npass, nfail, iall_ok, iq1, iq2, iq3, iq4
 c     'm' is implicitly INTEGER (outside a-h, o-z) -- declare explicitly
@@ -819,6 +823,113 @@ c     external reference value.
      &            1.d-8, npass, nfail)
 
 c     ==============================================================
+c     TB. Potential of the Sun and Moon and the w update (issue #40)
+c     ==============================================================
+      gm_tb = 4902.801076d0
+
+c     TB1: a long series equals the closed form of a point mass,
+c     -mu(1/|x-b| - 1/R - x.b/R^3)
+      xa(1) = -12000.d0
+      xa(2) = 31000.d0
+      xa(3) = 9000.d0
+      ba(1) = 210000.d0
+      ba(2) = 300000.d0
+      ba(3) = 120000.d0
+      Rb_tb = vmn(ba)
+      do i = 1,3
+         xb(i) = xa(i)-ba(i)
+      end do
+      Vex = -gm_tb*(1.d0/vmn(xb)-1.d0/Rb_tb
+     &      -dotp3(xa,ba)/Rb_tb**3)
+      Vse = third_body_pot(20,xa,ba,gm_tb)
+      call assert('TB1 third_body_pot(20) = closed form, relative',
+     &            Vse/Vex, 1.d0, 1.d-10, npass, nfail)
+
+c     TB2: degree 2 by hand, -mu r^2 P_2(cos)/R^3
+      cph = dotp3(xa,ba)/(vmn(xa)*Rb_tb)
+      Vha = -gm_tb*vmn(xa)**2*(1.5d0*cph**2-0.5d0)/Rb_tb**3
+      call assert('TB2 third_body_pot(2) = -mu r^2 P2/R^3, relative',
+     &            third_body_pot(2,xa,ba,gm_tb)/Vha, 1.d0, 1.d-13,
+     &            npass, nfail)
+
+c     TB3: exactly zero for a body at rest and for a body that is off
+      call third_body_dpot(8,xa,xb,xa,ba,ba,ba,gm_tb,dVa)
+      call assert('TB3 body at rest: dV = 0', dVa, 0.d0, 0.d0,
+     &            npass, nfail)
+      call third_body_dpot(8,xa,xb,xa,ba,xa,xb,0.d0,dVa)
+      call assert('TB3 body off (mu = 0): dV = 0', dVa, 0.d0, 0.d0,
+     &            npass, nfail)
+      call third_body_dpot(1,xa,xb,xa,ba,xa,xb,gm_tb,dVa)
+      call assert('TB3 body off (degree 1): dV = 0', dVa, 0.d0, 0.d0,
+     &            npass, nfail)
+
+c     TB4: satellite (period 1 day) and Moon (27.3 days) on circles,
+c     a quarter of a day in n steps, against the integral of the
+c     explicit dV/dt (2000 midpoint intervals, central differences).
+c     Halving the step must reduce the error by about 2^4 = 16.
+      sv = 0.d0
+      do k = 1,2000
+         tk = (dble(k)-0.5d0)*21600.d0/2000.d0
+         call tb_circ(tk,42164.d0,86164.d0,0.3d0,xa)
+         call tb_circ(tk+30.d0,384400.d0,2360592.d0,0.1d0,ba)
+         call tb_circ(tk-30.d0,384400.d0,2360592.d0,0.1d0,bb)
+         sv = sv+(third_body_pot(8,xa,ba,gm_tb)
+     &           -third_body_pot(8,xa,bb,gm_tb))/60.d0*10.8d0
+      end do
+      do j = 1,2
+         nq = 3*2**(j-1)
+         ht = 21600.d0/dble(nq)
+         dVs = 0.d0
+         do k = 1,nq
+            tk = dble(k-1)*ht
+            call tb_circ(tk,42164.d0,86164.d0,0.3d0,xa)
+            call tb_circ(tk+0.5d0*ht,42164.d0,86164.d0,0.3d0,xb)
+            call tb_circ(tk+ht,42164.d0,86164.d0,0.3d0,xc)
+            call tb_circ(tk,384400.d0,2360592.d0,0.1d0,ba)
+            call tb_circ(tk+0.5d0*ht,384400.d0,2360592.d0,0.1d0,bb)
+            call tb_circ(tk+ht,384400.d0,2360592.d0,0.1d0,bc)
+            call third_body_dpot(8,xa,xb,xc,ba,bb,bc,gm_tb,dVa)
+            dVs = dVs+dVa
+         end do
+         errq(j) = dabs(dVs/sv-1.d0)
+      end do
+      call assert('TB4 third_body_dpot = integral of dV/dt, relative',
+     &            errq(2), 0.d0, 1.d-4, npass, nfail)
+      call assert('TB4 error ratio at half the step (4th order)',
+     &            errq(1)/errq(2), 16.d0, 4.d0, npass, nfail)
+
+c     TB5: ks_shift_w lowers w^2 by dV/2 and keeps x, v and t
+      xsh(1) = -5000.d0
+      xsh(2) = 9000.d0
+      xsh(3) = 2500.d0
+      vsh(1) = -5.1d0
+      vsh(2) = -1.7d0
+      vsh(3) = 2.3d0
+      wsh = dsqrt(0.5d0*(398600.4415d0/vmn(xsh)
+     &      -0.5d0*dotp3(vsh,vsh)))
+      call car2ks(xsh,vsh,ush,ussh,wsh)
+      Esh = 7.7d0
+      Tsh = 12345.678d0
+      csh = dcos(0.5d0*Esh)
+      ssh = dsin(0.5d0*Esh)
+      w0sh = wsh
+      dVsh = 1.d-3
+      call ks_shift_w(ysh,ush,ussh,wsh,Tsh,csh,ssh,dVsh)
+      call assert('TB5 ks_shift_w: w^2 falls by dV/2',
+     &            w0sh**2-ysh(10)**2, 0.5d0*dVsh, 1.d-14, npass, nfail)
+      call ks2ksr(ysh,ush,ussh,Esh,csh,ssh)
+      call ks2car(ush,ussh,x2sh,v2sh,ysh(10))
+      call assert('TB5 ks_shift_w keeps the position',
+     &            dabs(x2sh(1)-xsh(1))+dabs(x2sh(2)-xsh(2))
+     &            +dabs(x2sh(3)-xsh(3)), 0.d0, 1.d-10, npass, nfail)
+      call assert('TB5 ks_shift_w keeps the velocity',
+     &            dabs(v2sh(1)-vsh(1))+dabs(v2sh(2)-vsh(2))
+     &            +dabs(v2sh(3)-vsh(3)), 0.d0, 1.d-13, npass, nfail)
+      call assert('TB5 ks_shift_w keeps the time',
+     &            ysh(1)-dotp4(ush,ussh)/ysh(10), Tsh, 1.d-10,
+     &            npass, nfail)
+
+c     ==============================================================
 c     Summary
 c     ==============================================================
       write(*,*) '=============================================='
@@ -851,6 +962,18 @@ c     ============================================================
  20   format('  [',a4,']  ',a,/,
      &       '           got=',e20.13,'  exp=',e20.13,
      &       '  diff=',e10.3)
+      return
+      end
+
+c     ============================================================
+      subroutine tb_circ(t,a,P,ai,x)
+c     point on a circle of radius a, period P, inclination ai (TB4)
+      implicit double precision (a-h,o-z)
+      dimension x(3)
+      ph = 8.d0*datan(1.d0)*t/P
+      x(1) = a*dcos(ph)
+      x(2) = a*dsin(ph)*dcos(ai)
+      x(3) = a*dsin(ph)*dsin(ai)
       return
       end
 

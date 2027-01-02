@@ -406,6 +406,99 @@ c     ON/OFF sensitivity test, issue #23).
 
 
 c     ============================================================
+      function third_body_pot(ideg, x, tb, amu_tb)
+c     Potential energy per unit mass (km^2/s^2) of one third body at
+c     tb, for a satellite at x, both relative to the central body:
+c       V = -(amu_tb/Rb) sum_{i=2}^{ideg} (r/Rb)^i P_i(cos phi)
+c     the series whose force is qsun/qmoon in driver_KS. 0 for ideg<2.
+      implicit double precision (a-h,o-z)
+      integer ideg
+      dimension x(3), tb(3)
+
+      r1 = vmn(x)
+      Rb = vmn(tb)
+      cphi = dotp3(x,tb)/(r1*Rb)
+      ratio = r1/Rb
+c     p_old, p_now: P_(i-2), P_(i-1); pow: (r/Rb)^i
+      p_old = 1.d0
+      p_now = cphi
+      pow = ratio
+      sum_tb = 0.d0
+      do i = 2,ideg
+         pow = pow*ratio
+         p_new = (dble(2*i-1)*cphi*p_now - dble(i-1)*p_old)/dble(i)
+         sum_tb = sum_tb + pow*p_new
+         p_old = p_now
+         p_now = p_new
+      end do
+      third_body_pot = -amu_tb/Rb*sum_tb
+
+      return
+      end
+
+c     ============================================================
+      subroutine third_body_dpot(ideg, x0, xm, x1, tb0, tbm, tb1,
+     &                           amu_tb, dV)
+c     Change of the potential of ONE third body caused only by its own
+c     motion during an integration step, KSROP#40. x0, xm, x1 and tb0,
+c     tbm, tb1: satellite and body at the start, in the middle (half
+c     the step in E, the second Gill stage) and at the end.
+c     With D(x; a,b) = V(x,tb_b) - V(x,tb_a), the potential at a fixed
+c     point x for two positions of the body:
+c       one interval   d1 = [D(x0;0,1) + D(x1;0,1)]/2
+c       two intervals  d2 = [D(x0;0,m) + D(xm;0,1) + D(x1;m,1)]/2
+c     Both have errors in even powers of the step only, so
+c     dV = (4 d2 - d1)/3 removes the leading one. (d1 alone leaves 35 m
+c     for a GTO after 29.5 days at 144 steps per revolution.)
+c     Returns exactly 0 when the body is off (amu_tb = 0 or ideg < 2).
+      implicit double precision (a-h,o-z)
+      integer ideg
+      dimension x0(3), xm(3), x1(3), tb0(3), tbm(3), tb1(3)
+
+      dV = 0.d0
+      if (amu_tb .eq. 0.d0 .or. ideg .lt. 2) return
+      V00 = third_body_pot(ideg, x0, tb0, amu_tb)
+      V0m = third_body_pot(ideg, x0, tbm, amu_tb)
+      V01 = third_body_pot(ideg, x0, tb1, amu_tb)
+      Vm0 = third_body_pot(ideg, xm, tb0, amu_tb)
+      Vm1 = third_body_pot(ideg, xm, tb1, amu_tb)
+      V10 = third_body_pot(ideg, x1, tb0, amu_tb)
+      V1m = third_body_pot(ideg, x1, tbm, amu_tb)
+      V11 = third_body_pot(ideg, x1, tb1, amu_tb)
+      d1 = 0.5d0*((V01-V00) + (V11-V10))
+      d2 = 0.5d0*((V0m-V00) + (Vm1-Vm0) + (V11-V1m))
+      dV = (4.d0*d2 - d1)/3.d0
+
+      return
+      end
+
+c     ============================================================
+      subroutine ks_shift_w(y, u, us, w, T, cosE, sinE, dV)
+c     Energy element after the potential has changed by dV (km^2/s^2)
+c     at a fixed satellite position, velocity and time T. From
+c       w**2 = mu/(2r) - v**2/4 - V/2
+c     (Sellamuthu & Sharma 2020, Eq. 5) w**2 falls by dV/2. u stays,
+c     us scales by w_old/w_new so that the velocity (4w/r)L(u)us does
+c     not jump, and the elements y = (tau, alpha, beta, w) are formed
+c     again by inverting ks2ksr and T = tau - (u.us)/w. cosE, sinE:
+c     cos and sin of E/2 as returned by ks2ksr. KSROP#40.
+      implicit double precision (a-h,o-z)
+      dimension y(10), u(4), us(4)
+
+      w_new = dsqrt(w*w - 0.5d0*dV)
+      do i = 1,4
+         us(i) = us(i)*w/w_new
+         y(i+1) = u(i)*cosE - 2.d0*us(i)*sinE
+         y(i+5) = u(i)*sinE + 2.d0*us(i)*cosE
+      end do
+      w = w_new
+      y(1) = T + dotp4(u,us)/w
+      y(10) = w
+
+      return
+      end
+
+c     ============================================================
       subroutine ks2ksr(y,u,us,E,cosE,sinE)
 c     Conversion from Cartesian to KS coordinates
 !     w: (un)perturbed angular frequency of harmonic oscillator

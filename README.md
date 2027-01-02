@@ -71,7 +71,7 @@ KSROP/
 │   └── ksrop.opm                        Initial Keplerian elements (OPM)
 │
 ├── test/
-│   ├── test_subrouts.F                   Unit tests (87 checks)
+│   ├── test_subrouts.F                   Unit tests (98 checks)
 │   ├── test_tle.F                        TLE reader tests (149 checks)
 │   ├── test_tle2sv.F                     SGP4/SDP4/frame tests (156 checks)
 │   ├── test_tle2sv_ref.F                 tle2sv vs reference SGP4 vectors (12 checks)
@@ -83,6 +83,7 @@ KSROP/
 │   ├── test_dvdt_tess.F                  Time-dependent tesseral dU/dt tests (7 checks)
 │   ├── test_drag.F                       Shared drag-model tests (14 checks, DragOblateCorotating.F)
 │   ├── test_xjr_validation.py            Zonal geopotential vs. XJR thesis Ch.2/3 (34 checks)
+│   ├── test_thirdbody_cart.py            Sun and Moon vs. a Cartesian integration, 30 days (3 checks, issue #40)
 │   ├── fixture_geo_coeff.dat              Gravity-coefficient fixture (geo_coeff_body tests)
 │   ├── fixture_xjr_ch2_zonal.dat          J2..J36 zonal coefficients (thesis Table 2.1)
 │   └── fixture_xjr_ch3_zonal.dat          GEM-T2 zonal coefficients (thesis Table 3.1A)
@@ -153,7 +154,7 @@ a CCSDS OEM trajectory (`KSROP_<timestamp>.oem`) and a KS-elements debug dump
 ### Step 3: Verify with the test suite
 
 ```bash
-make test       # build everything + run test_all.sh (701 checks + 5 lint rules)
+make test       # build everything + run test_all.sh (715 checks + 5 lint rules)
 ```
 
 If this passes, your build is behaving identically to the one verified in CI (see
@@ -295,7 +296,7 @@ Reads `input/tle2opm.cfg`, selects closest TLE entry by NORAD/epoch, converts vi
 ### Tests
 
 ```bash
-./test_subrouts.exe                          # 87 unit tests
+./test_subrouts.exe                          # 98 unit tests
 ./test_bugs.exe                              # 18 regression tests
 ./test_tle.exe                               # 149 TLE reader tests
 ./test_tle2sv.exe                            # 156 SGP4/SDP4/frame tests
@@ -309,13 +310,14 @@ Reads `input/tle2opm.cfg`, selects closest TLE entry by NORAD/epoch, converts vi
 python test_driver.py driver_KS.exe          # 11 integration tests
 python test_initial_conditions.py driver_KS.exe  # 110 multi-orbit tests
 python test/test_xjr_validation.py driver_KS.exe # 34 zonal geopotential vs. XJR thesis checks
+python test/test_thirdbody_cart.py driver_KS.exe # 3 Sun/Moon checks vs. a Cartesian integration (30 days)
 
 # Lint + all tests in one command
-bash test_all.sh                             # lint + 546 Fortran + 155 integration
+bash test_all.sh                             # lint + 557 Fortran + 158 integration
 bash lint_check.sh                           # lint only (line length, precision, common blocks)
 ```
 
-**Total: 701 automated checks + 5 lint rules.**
+**Total: 715 automated checks + 5 lint rules.**
 
 ---
 
@@ -451,7 +453,7 @@ The propagator uses **KS regularisation** to remove the 1/r singularity. The 3D 
 |---|---|
 | `z(j+1)`, `z(j+5)` | State — conservative (geo + third-body) + drag + SRP |
 | `z(1)` | Time — geopotential + third-body + drag + SRP |
-| `z(10)` | Energy — non-conservative (drag+SRP) **plus** the geopotential's own `dU/dt` term (the general (n,m) tesseral field is body-fixed and rotates with Earth, so it is not static in the inertial frame; third-body is treated as static and excluded — see ALGORITHM.md §5) |
+| `z(10)` | Energy — non-conservative (drag+SRP) **plus** the geopotential's own `dU/dt` term (the general (n,m) tesseral field is body-fixed and rotates with Earth, so it is not static in the inertial frame). The motion of the Sun and Moon changes `w` after each step, not through `z(10)` — see ALGORITHM.md §5 |
 
 Step size is scaled by Γ = ω/ω_Kep to maintain accuracy across eccentricities.
 
@@ -507,6 +509,9 @@ Step size is scaled by Γ = ω/ω_Kep to maintain accuracy across eccentricities
 | `sun_azimuth(ai,omega,raan,alpha_s,delta_s,lambda_s)` | Sun azimuth angle w.r.t. orbital plane (Cook 1962) |
 | `lunarpv(dj,tm)` | Moon position (geocentric, km) |
 | `third_body_aux(deg,x,tb,R1,amu_tb,...)` | Third-body distance ratios and coefficients |
+| `third_body_pot(ideg,x,tb,amu_tb)` | Potential of one third body (Legendre series to degree `ideg`) |
+| `third_body_dpot(ideg,x0,xm,x1,tb0,tbm,tb1,amu_tb,dV)` | Change of that potential over a step caused by the body's own motion |
+| `ks_shift_w(y,u,us,w,T,cosE,sinE,dV)` | Energy element and KS elements after a potential change `dV`, at fixed position, velocity and time |
 | `aLegP(n,x,P)` | Zonal Legendre polynomials |
 | `aLegendreP(l,m,x)` | Associated Legendre polynomial P_lm(x) |
 
@@ -596,12 +601,14 @@ EGM2008 streaming read: O(n²) lines for degree n (J2 = 3 lines, not 2.4M).
 - `solarnpv`/`lunarpv` are analytic ephemeris series (Montenbruck & Gill
   low-precision, since 2026-07-12), not JPL DE405: ~0.10% (Sun) / ~0.11%
   (Moon) position error vs DE405 over a 60-day sweep
-  (`scratch_gmat/ephemeris_check_gmat.script`). This bounds achievable
-  third-body dynamical agreement at roughly the 0.5 km/rev level (GTO,
-  Moon-dominated); tighter would require DE-series ephemerides.
+  (`scratch_gmat/ephemeris_check_gmat.script`). This now sets the
+  agreement with GMAT for the Sun and Moon: about 10 m after one GTO
+  revolution and 0.05-0.5 km after 30 days (GTO, Molniya, GEO). Tighter
+  would require DE-series ephemerides.
 - Third-body Legendre truncation: Sun `nsun_deg=2`, Moon `nmoon_deg=3`
-  by convention (thesis Ch. 4); the n=4 lunar term is ~1% of the lunar
-  effect at GTO apogee.
+  by convention (thesis Ch. 4). For a GTO the missing higher lunar terms
+  cost 84 m per revolution; with Sun 4 and Moon 8 the truncation is
+  negligible.
 
 ---
 
@@ -676,3 +683,4 @@ EGM2008 streaming read: O(n²) lines for degree n (J2 = 3 lines, not 2.4M).
 | 2026-12-30 | **Sign of the tesseral and sectorial (m > 0) geopotential terms fixed** (#39). `geo_coeff_tess_general` stored the m > 0 coefficients as +C, +S while the m = 0 rows were stored as −C (= J_n); the KS force routines treat V as a potential energy, so every tesseral and sectorial term had the wrong sign in every run with `ngeo_deg` ≥ 2. All rows are now stored as −C, −S (same change in the legacy `geo_coeff_tess22`). Found by reading the code and confirmed with a GMAT R2026a differential (2,2) test, now kept as `scratch_gmat/c22_sign_test.py`: cos(KSROP, GMAT) went from −1.00000 to +1.00000 in LEO (15 revs) and GEO (3 revs), with max|S_K − S_G| / max|S_G| = 0.042 (LEO) and 0.0018 (GEO), the J2-only difference between the codes. New `test_cunningham` checks CP1–CP3 compare the potential with −U/μ from the textbook geodesy formula; CP2 fails on the old code with the opposite sign. KSROP-Lunar and KSROP-Mars use this loader and need the new tag; OREM is unaffected (zonal-only `geo_coeff_body`). All 11 fpm suites (546 checks) pass with ifx on a clean build; `test_driver.py` 11/11, `test_initial_conditions.py` 110/110, `test_xjr_validation.py` 34/34. Tagged `v2.14.0`. |
 | 2026-12-30 | **v2.14.1: Makefile build of `test_cunningham` links `src/LegendreTess.F`.** The new CP1-CP3 checks call `tess_legendre_force`, so the Makefile/`test_all.sh` path (CI `build-and-test` and the Release workflow) failed to link at v2.14.0; fpm builds were unaffected. No Fortran source change; consumers can stay on v2.14.0. |
 | 2026-12-31 | **Consumer GMAT rechecks after #39 (docs only).** With v2.14.0 the degree/order-30 GMAT cross-checks in the consumers agree after 3 orbits: KSROP-Lunar 0.7 m (was 9.0 km, 0.49%; its #1 closed), KSROP-Mars 0.27 km, 0.007% (was 1.18%). `ALGORITHM.md` §8 records both. No code change. |
+| 2027-01-02 | **v2.15.0: the energy element `w` follows the motion of the Sun and Moon** (#40). Up to v2.14.1 `w` was constant for the third-body part, which is exact only for bodies at rest, and orbits drifted along-track: 275 km (GTO), 27 km (Molniya) and 3.9 km (GEO) after about 30 days against a Cartesian integration of the same force model. After each step `driver_KS` now lowers `w²` by half the change of the Sun and Moon potential caused by their own motion, keeping position, velocity and time (`third_body_dpot`, `ks_shift_w` in `src/Subrouts.F`). Second fix: the third-body part of the time element used the Legendre values of the previous Gill stage, an error of 0.6-0.8 km in 30 days at 144 steps per revolution (GTO, Molniya). Both together: 2.1, 3.0 and 2.4 m. GMAT R2026a, 30 days: GTO 263 km → 0.53 km, Molniya 28 km → 0.05 km, GEO 3.6 km → 0.30 km, the rest being KSROP's analytical ephemerides against DE405. The 2026-07-12 residuals (Moon-only 0.46 km per revolution, full conservative 1.9 km in two) were mostly this defect, not the lunar ephemeris: now 0.09 and 0.18 km at Sun 2/Moon 3, 8 and 16 m at Sun 4/Moon 8. With the Sun and Moon off the output is bit-identical to v2.14.1. New: `test/test_thirdbody_cart.py` (3 checks), 11 checks in `test_subrouts.F`, `scratch_gmat/thirdbody_cart_ref.F`, `scratch_gmat/thirdbody_gmat_check.py`. |
