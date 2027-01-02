@@ -58,6 +58,14 @@ c     other (n,m). Zonal-only degree is now capped at ntess_cap (72),
 c     not 2190 -- a deliberate capability trade for one unified path.
 c     Third-body (Sun/Moon) energy-element dU/dt term removed from
 c     w* -- third-body is treated as static for that purpose.
+c     (Superseded 01-02-2027: w now follows the Sun and Moon.)
+c     --------
+c     01-02-2027 (v2.15.0, issue #40): the energy element w follows
+c     the motion of the Sun and Moon, by a correction after every
+c     step (third_body_dpot, ks_shift_w). Before, w was constant
+c     for the third-body part and orbits drifted along-track (275 km
+c     for a GTO after 29.5 days). The time element now uses the
+c     Legendre values of the current stage; they lagged one stage.
 c     -------------------------------------------------------------
 c     ****Issues****
 c     --------
@@ -108,6 +116,9 @@ c     propagation. Revisit if a future consumer genuinely needs more.
       integer ntess_cap, ntess_use
       parameter (ntess_cap = 72)
       dimension q_gen(4)
+c     Satellite, Sun and Moon at the start and in the middle of a step
+c     (w update, #40)
+      dimension x_0(3),ts_0(3),tm_0(3),x_h(3),ts_h(3),tm_h(3)
       double precision, allocatable :: Cnm_tess(:,:), Snm_tess(:,:)
       double precision, allocatable :: Cnm_rot(:,:), Snm_rot(:,:)
 c     Pole-alignment rotation for tess_legendre_force (2026-08-10,
@@ -508,6 +519,12 @@ c           refreshed every step.
          end if
 
          do ki = 1,istep        !Steps
+
+            do i = 1,3
+               x_0(i) = x(i)
+               ts_0(i) = ts(i)
+               tm_0(i) = tm(i)
+            end do
  60         continue
 
 c     -----------------------------------------------------------
@@ -595,6 +612,13 @@ c     this same call changes nothing about that physics.
      &                                vpert_gen)
             Tau_geo = amue*tau_gen
 
+c     Legendre values at THIS stage's geometry, ahead of their first
+c     use. Up to v2.14.1 they were refreshed after Tau_3body1/2, which
+c     therefore used the previous stage's values: a first-order time
+c     error (0.6 km for a GTO in 29.5 days at 144 steps/rev, #40).
+            if (nsun_deg  .gt. 1) call aLegP(nsun_deg+1, cphi_s,  sleg)
+            if (nmoon_deg .gt. 1) call aLegP(nmoon_deg+1,cphi_m,  oleg)
+
             Tau_3body1 = 0.d0
             do i = 2,nsun_deg
                Tau_3body1=Tau_3body1
@@ -615,11 +639,11 @@ c     STATIC in the inertial frame (the thesis states explicitly:
 c     "vanishes when U does not explicitly depend on t"). The general
 c     tesseral/geopotential term is NOT static (Earth's rotation
 c     re-rotates its coefficients every step), so it does not vanish
-c     here. Third-body (Sun/Moon) is treated as static for this
-c     purpose -- its own direction/distance change on orbital
-c     (day-to-month) timescales, not the tesseral case's rotation
-c     rate, and is not modeled as an energy-element source. dvdt_gen
-c     is mu-free (amue applied explicitly).
+c     here. dvdt_gen is mu-free (amue applied explicitly).
+c     The Sun and Moon have no term here: within a step their
+c     potential is taken with the bodies at rest in w*, and the change
+c     of w caused by their motion is added at the end of the step
+c     (third_body_dpot/ks_shift_w below, issue #40).
 c     -----------------------------------------------------------
             z(10) = -(R(1)/(8.d0*w*w))*amue*dvdt_gen
      &            - 0.5d0*(us(1)*(qdrag(1)+qsrp(1))
@@ -635,9 +659,6 @@ c     -----------------------------------------------------------
             z(1) = (amue + Tau_geo + Tau_3body1 + Tau_3body2
      &             + R(1)*(dotp4(u,qdrag)+dotp4(u,qsrp)))/(8.d0*w*w*w)
      &             - z(10)*(2.d0/(w*w))*dotp4(u,us)
-
-            if (nsun_deg  .gt. 1) call aLegP(nsun_deg+1, cphi_s,  sleg)
-            if (nmoon_deg .gt. 1) call aLegP(nmoon_deg+1,cphi_m,  oleg)
 
             do j = 1,4
                qsun(j) = 0.d0
@@ -745,7 +766,32 @@ c     Snm_tess's own C/S inputs) changes with time, not position.
             call third_body_aux(nmoon_deg, x, tm, R(1), amuM,
      &                          Rm(1), RbyRm, first_m, cphi_m, cphi_m2)
 
+c     Gill stage 2 is done: x, ts, tm are in the middle of the step
+            if (nt .eq. 2) then
+               do i = 1,3
+                  x_h(i) = x(i)
+                  ts_h(i) = ts(i)
+                  tm_h(i) = tm(i)
+               end do
+            end if
+
             if (I_rkg .le. 1) goto 60
+
+c     -----------------------------------------------------------
+c     Energy element: motion of the Sun and Moon over this step
+c     (issue #40). w**2 = mu/(2r) - v**2/4 - V/2 contains their
+c     potential, which changes at a fixed satellite position because
+c     they move. dV_s, dV_m: that change over the step, for the Sun
+c     and for the Moon. Position, velocity and time stay as they are;
+c     w, us and the elements are formed again. Skipped with both
+c     bodies off (dV = 0), which leaves such runs unchanged.
+c     -----------------------------------------------------------
+            call third_body_dpot(nsun_deg,  x_0, x_h, x,
+     &                           ts_0, ts_h, ts, amuS, dV_s)
+            call third_body_dpot(nmoon_deg, x_0, x_h, x,
+     &                           tm_0, tm_h, tm, amuM, dV_m)
+            if (dV_s + dV_m .ne. 0.d0)
+     &         call ks_shift_w(y, u, us, w, T, cse, sie, dV_s + dV_m)
 
             E_0 = E_0+dE_0
             iE = dint(E_0*r2d)
